@@ -25,8 +25,12 @@ public sealed class RegistryAutoStart : IAutoStart
         {
             try
             {
+                // on only if it starts this exe: an entry left by an old copy elsewhere
+                // shows as off, and ticking the box points it here
                 using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-                return key?.GetValue(ValueName) is not null;
+                if (key?.GetValue(ValueName) is not string value) return false;
+                var exe = Environment.ProcessPath;
+                return exe is null || string.Equals(value.Trim().Trim('"'), exe, StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
         }

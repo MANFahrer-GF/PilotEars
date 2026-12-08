@@ -38,6 +38,8 @@ public partial class App : System.Windows.Application
     // a second start that exits must not undo the running instance's ducking.
     private static volatile bool _isTheInstance;
     private bool _startedHeadless;
+    /// <summary>Started with --headless (tray only); an update restarts it the same way.</summary>
+    public bool StartedHeadless => _startedHeadless;
     private MainWindow? _window;
     private System.Windows.Forms.NotifyIcon? _tray;
     private bool _quitting;
@@ -104,10 +106,13 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        try { Pipe?.Dispose(); } catch { }
         // A driver call that hangs while stopping must not leave an invisible
         // zombie that holds the instance lock: wait 5 s, then restore Discord and go.
-        var stop = Task.Run(() => { try { (Controller as IDisposable)?.Dispose(); } catch { } });
+        var stop = Task.Run(() =>
+        {
+            try { Pipe?.Dispose(); } catch { }
+            try { (Controller as IDisposable)?.Dispose(); } catch { }
+        });
         if (!stop.Wait(TimeSpan.FromSeconds(5)))
         {
             LogCrash("exit", new TimeoutException("audio did not stop within 5 s"));
@@ -238,7 +243,7 @@ public partial class App : System.Windows.Application
         var info = typeof(App).Assembly
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
-        return (info ?? "dev").Split('+')[0] + " (dev)";
+        return (info ?? "2.0.0").Split('+')[0];   // not installed (portable / built here)
     }
 
     // ═══════════════════════════ crash safety / updates ═══════════════════════════

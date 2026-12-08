@@ -308,7 +308,8 @@ public partial class MainWindow : Window
         try
         {
             if (App.PendingUpdateManager is { } mgr && App.PendingUpdateInfo is { } info)
-                mgr.WaitExitThenApplyUpdates(info.TargetFullRelease);
+                mgr.WaitExitThenApplyUpdates(info.TargetFullRelease, silent: false, restart: true,
+                    restartArgs: App.Current.StartedHeadless ? new[] { "--headless" } : Array.Empty<string>());
         }
         catch { /* Velopack applies it on the next manual launch */ }
         App.Current.Quit();

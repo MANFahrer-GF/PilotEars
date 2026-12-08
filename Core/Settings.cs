@@ -78,7 +78,15 @@ public sealed class Settings
             var tmp = filePath + ".tmp";
             File.WriteAllText(tmp, json);
             if (File.Exists(filePath))
-                File.Replace(tmp, filePath, filePath + ".bak", ignoreMetadataErrors: true);
+            {
+                try { File.Replace(tmp, filePath, filePath + ".bak", ignoreMetadataErrors: true); }
+                catch (IOException)
+                {
+                    // .bak locked (antivirus, sync tool): still save, just without the backup
+                    File.Copy(tmp, filePath, overwrite: true);
+                    File.Delete(tmp);
+                }
+            }
             else
                 File.Move(tmp, filePath);
         }

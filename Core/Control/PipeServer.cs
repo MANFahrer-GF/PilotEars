@@ -142,6 +142,8 @@ public sealed class PipeServer : IDisposable
                 // leave the user listening to the unprocessed signal
                 client.HoldsBypass = on;
                 await Task.Run(() => _ctl.Bypass = on).ConfigureAwait(false);
+                // the connection broke meanwhile: Close() may have released before we switched on
+                if (on && client.IsClosed) _ctl.ReleaseBypass();
                 return StatusJson(_ctl.Status);
             }
             case "playTestTone":
@@ -250,6 +252,7 @@ public sealed class PipeServer : IDisposable
         public Action? AfterReply;
         /// <summary>This client switched bypass on and has not switched it off.</summary>
         public volatile bool HoldsBypass;
+        public bool IsClosed => _closed;
 
         public Client(PipeServer server, NamedPipeServerStream pipe)
         {
@@ -392,7 +395,7 @@ public sealed class PipeServer : IDisposable
             if (HoldsBypass)
             {
                 HoldsBypass = false;
-                try { _server._ctl.Bypass = false; } catch { /* controller already gone */ }
+                _server._ctl.ReleaseBypass();   // never blocks: Close() also runs at shutdown
             }
             try { _pipe.Dispose(); } catch { }
         }

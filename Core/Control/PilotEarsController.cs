@@ -139,6 +139,16 @@ public sealed class PilotEarsController : IDisposable
         set => _worker.Invoke(() => { if (_disposed) return; _engine.Bypass = value && _engine.IsRunning; Publish(); });
     }
 
+    /// <summary>
+    /// Switches bypass off without waiting (a pipe client that held it went away;
+    /// also safe at shutdown when the worker may be stuck in a driver call).
+    /// </summary>
+    internal void ReleaseBypass()
+    {
+        try { _worker.Post(() => { if (_disposed) return; _engine.Bypass = false; Publish(); }); }
+        catch { /* already shut down */ }
+    }
+
     private void StartCore()
     {
         if (_engine.IsRunning) throw new ControllerException(ErrorCodes.AlreadyRunning, "already running");
@@ -189,6 +199,7 @@ public sealed class PilotEarsController : IDisposable
         try { _outDev?.Dispose(); } catch { }
         _inDev = _outDev = null;
         _ducking = false;
+        _engine.Bypass = false;   // stopped or lost: nothing to compare, never report "original" on
     }
 
     // Device loss (unplug, BT sleep, driver reset) → keep retrying every 2 s.

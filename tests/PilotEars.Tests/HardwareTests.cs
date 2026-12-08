@@ -345,6 +345,11 @@ public class HardwareTests
                 Assert.True(tone["ok"]!.GetValue<bool>());
                 Assert.Equal(output.ID, tone["result"]!["deviceId"]!.GetValue<string>());
 
+                // stop ends the comparison
+                Assert.True((await c.Call("setBypass", new JsonObject { ["on"] = true }))["result"]!["bypass"]!.GetValue<bool>());
+                Assert.False((await c.Call("stop"))["result"]!["bypass"]!.GetValue<bool>());
+                Assert.True((await c.Call("start"))["result"]!["running"]!.GetValue<bool>());
+
                 Assert.True((await c.Call("setBypass", new JsonObject { ["on"] = true }))["result"]!["bypass"]!.GetValue<bool>());
             }   // hangs up while holding A/B
             var wait = Stopwatch.StartNew();

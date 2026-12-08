@@ -10,6 +10,13 @@
     <ApplicationIcon>PilotEars.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!-- dotnet publish -r win-x64: one self-contained exe (no .NET install needed). -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
