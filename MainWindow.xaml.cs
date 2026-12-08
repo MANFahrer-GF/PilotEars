@@ -2,17 +2,22 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using NAudio.CoreAudioApi;
 using PilotEars.Audio;
+using PilotEars.Ui;
 // Disambiguate WPF vs WinForms (we use WPF for everything except NotifyIcon)
 using Button = System.Windows.Controls.Button;
 using MessageBox = System.Windows.MessageBox;
 using Color = System.Windows.Media.Color;
 using Brush = System.Windows.Media.Brush;
+using Brushes = System.Windows.Media.Brushes;
+using MenuItem = System.Windows.Controls.MenuItem;
+using ContextMenu = System.Windows.Controls.ContextMenu;
 
 namespace PilotEars;
 
@@ -28,18 +33,31 @@ public partial class MainWindow : Window
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private bool _wasVPilotRunning;
     private bool _loaded;
-    private bool _bypass;
+    private bool _uiBuilt;   // sliders fire ValueChanged while the XAML is still loading
+    private bool _reallyQuit;
     private string _lang = "EN";
+
+    // live display state
+    private double _inDisp = -90, _outDisp = -90;
+    private DateTime _lastSignalUtc = DateTime.MinValue;
+    private DateTime _lastSourceSignalUtc = DateTime.MinValue;
+    private int _tick;
+    private MMDevice? _sourceMeterDevice;
+    private string? _sourceMeterDeviceId;
+
+    private static readonly string[] BuiltinModes = { "VATSIM", "Live", "Aggressive", "Minimal" };
+    private readonly Dictionary<string, Button> _modeButtons = new();
 
     public MainWindow()
     {
         InitializeComponent();
+        _uiBuilt = true;
         _settings = Settings.Load();
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
         _ducker = new DiscordDucker(() => _engine.CurrentInputEnvelope);
 
-        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        _meterTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
         _meterTimer.Tick += MeterTimer_Tick;
         _meterTimer.Start();
 
@@ -52,23 +70,19 @@ public partial class MainWindow : Window
         // retrying in the background until the devices are back.
         _reconnectTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _reconnectTimer.Tick += ReconnectTimer_Tick;
-        _engine.UnexpectedlyStopped += ex =>
-            Dispatcher.BeginInvoke(() => OnEngineLost(ex));
+        _engine.UnexpectedlyStopped += ex => Dispatcher.BeginInvoke(() => OnEngineLost(ex));
 
         Loaded += OnLoaded;
         Closing += OnClosing;
         StateChanged += OnStateChanged;
     }
 
-    private bool _reallyQuit;
+    // ═══════════════════════════ window / tray ═══════════════════════════
 
     private void OnStateChanged(object? sender, EventArgs e)
     {
-        if (!_settings.MinimizeToTray) return;
-        if (WindowState == WindowState.Minimized)
+        if (_settings.MinimizeToTray && WindowState == WindowState.Minimized)
         {
-            // Tray icon should already be visible (we keep it shown whenever the
-            // setting is on). Just hide the window from taskbar.
             EnsureTrayIcon();
             Hide();
         }
@@ -77,28 +91,24 @@ public partial class MainWindow : Window
     private void EnsureTrayIcon()
     {
         if (_trayIcon is not null) { _trayIcon.Visible = true; return; }
-
-        var icon = RenderLogoToIcon(32);
-
-        _trayIcon = new System.Windows.Forms.NotifyIcon
-        {
-            Icon = icon,
-            Text = "PilotEars",
-            Visible = true,
-        };
+        _trayIcon = new System.Windows.Forms.NotifyIcon { Icon = RenderLogoToIcon(32), Text = "PilotEars", Visible = true };
         _trayIcon.DoubleClick += (_, _) => ShowFromTray();
+        RebuildTrayMenu();
+    }
 
+    private void RebuildTrayMenu()
+    {
+        if (_trayIcon is null) return;
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        var showItem = menu.Items.Add(_lang == "DE" ? "Anzeigen" : "Show");
-        showItem.Click += (_, _) => ShowFromTray();
+        menu.Items.Add(Loc.T("trayShow")).Click += (_, _) => ShowFromTray();
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        var quitItem = menu.Items.Add(_lang == "DE" ? "Beenden" : "Quit");
-        quitItem.Click += (_, _) =>
+        menu.Items.Add(Loc.T("trayQuit")).Click += (_, _) =>
         {
             _reallyQuit = true;
             if (_trayIcon is not null) _trayIcon.Visible = false;
             System.Windows.Application.Current.Shutdown();
         };
+        _trayIcon.ContextMenuStrip?.Dispose();
         _trayIcon.ContextMenuStrip = menu;
     }
 
@@ -112,25 +122,10 @@ public partial class MainWindow : Window
 
     private System.Drawing.Icon RenderLogoToIcon(int size)
     {
-        // The DrawingImage is authored in a 64×64 coordinate system. Scale it
-        // down to `size` pixels so the logo fills the target bitmap (without
-        // ScaleTransform only the top-left quadrant would render).
-        var drawing = ((DrawingImage)FindResource("AppLogo")).Drawing;
-        var visual = new DrawingVisual();
-        using (var ctx = visual.RenderOpen())
-        {
-            double scale = size / 64.0;
-            ctx.PushTransform(new ScaleTransform(scale, scale));
-            ctx.DrawDrawing(drawing);
-            ctx.Pop();
-        }
-        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(visual);
-
-        // Convert WPF BitmapSource → PNG bytes → System.Drawing.Bitmap → HICON → Icon
+        var rtb = RenderLogo(size);
         using var ms = new System.IO.MemoryStream();
-        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
         encoder.Save(ms);
         ms.Position = 0;
         using var bmp = new System.Drawing.Bitmap(ms);
@@ -145,37 +140,37 @@ public partial class MainWindow : Window
         finally { DestroyIcon(hIcon); }
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyIcon(System.IntPtr hIcon);
+    private RenderTargetBitmap RenderLogo(int size)
+    {
+        // The logo is authored in a 64×64 coordinate system.
+        var drawing = ((DrawingImage)FindResource("AppLogo")).Drawing;
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            ctx.PushTransform(new ScaleTransform(size / 64.0, size / 64.0));
+            ctx.DrawDrawing(drawing);
+            ctx.Pop();
+        }
+        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        return rtb;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool DestroyIcon(IntPtr hIcon);
 
     private void ShowFromTray()
     {
         Show();
         WindowState = WindowState.Normal;
         Activate();
-        if (_trayIcon is not null) _trayIcon.Visible = false;
+        if (_trayIcon is not null && !_settings.MinimizeToTray) _trayIcon.Visible = false;
     }
 
-    // Native title-bar tweaks for Windows 10/11:
-    //   1. Strip WS_MAXIMIZEBOX so the disabled max button doesn't render at all
-    //      (CanMinimize only greys it out — Win11 still draws a faint outline)
-    //   2. Opt the title-bar chrome into dark mode via DwmSetWindowAttribute,
-    //      otherwise it stays Windows-default-light against PilotEars's dark UI
-    //      and the whole bar looks like a white strip glued onto the app.
+    // Native title bar: no maximize box, dark chrome on Windows 10/11.
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr hwndInsertAfter, int x, int y, int cx, int cy, uint flags);
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-    private const int GWL_STYLE = -16;
-    private const int WS_MAXIMIZEBOX = 0x10000;
-    private const uint SWP_NOMOVE = 0x0002;
-    private const uint SWP_NOSIZE = 0x0001;
-    private const uint SWP_NOZORDER = 0x0004;
-    private const uint SWP_FRAMECHANGED = 0x0020;
-    // 20 on newer Win10 builds + all Win11; 19 on early Win10 builds. Try 20
-    // first, fall back to 19 if the call fails — both are no-ops on older OSes.
-    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
-    private const int DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY = 19;
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
     private void ApplyNativeTitleBarTweaks()
     {
@@ -183,22 +178,15 @@ public partial class MainWindow : Window
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
-
-            // 1. Strip maximize button.
-            var style = GetWindowLong(hwnd, GWL_STYLE);
-            SetWindowLong(hwnd, GWL_STYLE, style & ~WS_MAXIMIZEBOX);
-
-            // 2. Ask DWM to render the title bar in dark mode.
-            int useDark = 1;
-            int r = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
-            if (r != 0)
-                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, ref useDark, sizeof(int));
-
-            // 3. Force the chrome to redraw so both changes are visible immediately.
-            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+            SetWindowLong(hwnd, -16, GetWindowLong(hwnd, -16) & ~0x10000);       // WS_MAXIMIZEBOX
+            int dark = 1;
+            if (DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)) != 0)     // DWMWA_USE_IMMERSIVE_DARK_MODE
+                DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));          // early Win10 builds
+            int captionColor = 0x00181210;                                      // DWMWA_CAPTION_COLOR (BGR) = #101218
+            DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));      // Win11 only, ignored elsewhere
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0020);
         }
-        catch { /* best-effort — non-fatal */ }
+        catch { /* cosmetic */ }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -209,49 +197,41 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        // Belt-and-braces: re-apply title-bar tweaks after WPF finishes its own
-        // chrome setup. Some Windows 11 builds reset attributes between
-        // SourceInitialized and Loaded.
         ApplyNativeTitleBarTweaks();
-        SetWindowIconFromLogo();
+        Icon = RenderLogo(64);
+        MaxHeight = SystemParameters.WorkArea.Height;   // small screens: the page scrolls
+        BuildModeCards();
         ApplySettingsToUi();
         SetLanguage(_settings.Language ?? "EN");
-        RebuildPresetButtons();
+        VersionLabel.Text = "v" + AppVersion();
         _loaded = true;
 
-        // If a background update download already finished before MainWindow
-        // loaded, show the banner immediately. Otherwise wait for the event.
         if (App.PendingUpdateInfo is not null) ShowUpdateBanner();
         App.UpdateReady += ShowUpdateBanner;
 
-        // Honour StartMinimized BEFORE device load — minimize ASAP so the
-        // window doesn't sit on screen while devices enumerate.
-        if (_settings.StartMinimized)
-        {
-            WindowState = WindowState.Minimized;
-            // If tray mode is on, OnStateChanged hides + shows tray icon.
-            // Without tray mode, this is a normal taskbar-minimize.
-        }
+        if (_settings.StartMinimized) WindowState = WindowState.Minimized;
 
         await LoadDevicesAsync();
+        UpdateSetupState();
     }
 
-    private void SetWindowIconFromLogo()
+    private static string AppVersion()
     {
-        // render the DrawingImage logo to a bitmap for taskbar + title bar
-        var drawing = ((DrawingImage)FindResource("AppLogo")).Drawing;
-        var visual = new DrawingVisual();
-        using (var ctx = visual.RenderOpen())
-            ctx.DrawDrawing(drawing);
-        var rtb = new RenderTargetBitmap(64, 64, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(visual);
-        Icon = rtb;
+        try
+        {
+            var mgr = new Velopack.UpdateManager(new Velopack.Sources.GithubSource("https://github.com/MANFahrer-GF/PilotEars", null, false));
+            if (mgr.CurrentVersion is { } v) return v.ToString();
+        }
+        catch { }
+        var info = typeof(App).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        return (info ?? "dev").Split('+')[0] + " (dev)";
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        // If tray mode is on and user clicked X (not Quit from tray menu),
-        // hide to tray instead of actually closing.
+        // Tray mode: the X button hides to the tray instead of quitting.
         if (_settings.MinimizeToTray && !_reallyQuit)
         {
             e.Cancel = true;
@@ -259,7 +239,6 @@ public partial class MainWindow : Window
             Hide();
             return;
         }
-
         _meterTimer.Stop();
         _vpilotWatchTimer.Stop();
         _reconnectTimer.Stop();
@@ -267,57 +246,37 @@ public partial class MainWindow : Window
         PersistSettings();
         _ducker.Dispose();
         _engine.Dispose();
+        try { _sourceMeterDevice?.Dispose(); } catch { }
     }
+
+    // ═══════════════════════════ auto-engage / startup options ═══════════════════════════
 
     private void VPilotWatchTimer_Tick(object? sender, EventArgs e)
     {
         if (!_loaded || !_settings.AutoEngageOnVPilot) return;
         bool running;
-        try
-        {
-            // Lenient StartsWith match — catches vPilot, vPilotClient,
-            // vPilotInjector, xPilot, xPilotClient and any other variants
-            // that the exact-name check would miss.
-            running = AnyProcessStartingWith("vPilot") || AnyProcessStartingWith("xPilot");
-        }
+        try { running = AnyProcessStartingWith("vPilot") || AnyProcessStartingWith("xPilot"); }
         catch { return; }
-
-        // Rising edge only: when vPilot starts AND we're not already running.
-        // Don't auto-stop when vPilot quits (user can stop manually) — avoids
-        // accidentally killing audio if vPilot crashes/restarts.
+        // Rising edge only; never auto-stop (a vPilot restart must not kill audio).
         if (running && !_wasVPilotRunning && !_engine.IsRunning)
-        {
             StartEngine(showErrors: false);
-        }
         _wasVPilotRunning = running;
     }
 
     private static bool AnyProcessStartingWith(string prefix)
     {
-        try
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
         {
-            foreach (var p in System.Diagnostics.Process.GetProcesses())
-            {
-                try
-                {
-                    if (p.ProcessName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        p.Dispose();
-                        return true;
-                    }
-                }
-                catch { /* access denied for some system processes — skip */ }
-                finally { try { p.Dispose(); } catch { } }
-            }
+            try { if (p.ProcessName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true; }
+            catch { }
+            finally { p.Dispose(); }
         }
-        catch { }
         return false;
     }
 
     private void AutoStartWithWindows_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_loaded) return;
-        AutoStart.SetEnabled(AutoStartWithWindowsBox.IsChecked == true);
+        if (_loaded) AutoStart.SetEnabled(AutoStartWithWindowsBox.IsChecked == true);
     }
 
     private void AutoEngageOnVPilot_Changed(object sender, RoutedEventArgs e)
@@ -332,8 +291,7 @@ public partial class MainWindow : Window
         if (!_loaded) return;
         _settings.MinimizeToTray = MinimizeToTrayBox.IsChecked == true;
         _settings.Save();
-        if (_settings.MinimizeToTray) EnsureTrayIcon();
-        else HideTrayIcon();
+        if (_settings.MinimizeToTray) EnsureTrayIcon(); else HideTrayIcon();
     }
 
     private void StartMinimized_Changed(object sender, RoutedEventArgs e)
@@ -345,8 +303,7 @@ public partial class MainWindow : Window
 
     private void ShowUpdateBanner()
     {
-        // Idempotent — fine to call twice (event + check on load).
-        UpdateBanner.Content = Strings(_settings.Language ?? "EN")["updateReady"];
+        UpdateBanner.Content = Loc.T("updateReady");
         UpdateBanner.Visibility = Visibility.Visible;
     }
 
@@ -354,224 +311,273 @@ public partial class MainWindow : Window
     {
         try
         {
-            // Persist any in-flight settings before we restart.
-            _settings.Save();
-            // Velopack: apply the downloaded update on exit and relaunch.
+            PersistSettings();
             if (App.PendingUpdateManager is { } mgr && App.PendingUpdateInfo is { } info)
                 mgr.WaitExitThenApplyUpdates(info.TargetFullRelease);
-            System.Windows.Application.Current.Shutdown();
         }
-        catch
-        {
-            // If anything goes sideways, just shut down — Velopack will apply
-            // on the next manual launch.
-            System.Windows.Application.Current.Shutdown();
-        }
+        catch { /* Velopack applies it on the next manual launch */ }
+        _reallyQuit = true;
+        System.Windows.Application.Current.Shutdown();
     }
 
-    // ============== Meters ==============
-    private static readonly SolidColorBrush LedOff = new(Color.FromRgb(0x3a, 0x3d, 0x45));
-    private static readonly SolidColorBrush LedOn = new(Color.FromRgb(0xf5, 0x9e, 0x0b));
+    // ═══════════════════════════ live display (30 fps) ═══════════════════════════
+
+    private static readonly Brush GreyBrush = Frozen(Color.FromRgb(0x5d, 0x65, 0x75));
+    private static readonly Brush GreenBrush = Frozen(Color.FromRgb(0x34, 0xd3, 0x99));
+    private static readonly Brush AmberBrush = Frozen(Color.FromRgb(0xfb, 0xbf, 0x24));
+    private static readonly Brush RedBrush = Frozen(Color.FromRgb(0xf8, 0x71, 0x71));
+    private static readonly Brush BlueBrush = Frozen(Color.FromRgb(0x38, 0xbd, 0xf8));
+    private static Brush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
     private void MeterTimer_Tick(object? sender, EventArgs e)
     {
-        // Note: NO periodic ScanOnce here — full COM session enumeration on the
-        // UI thread blocks dropdown rendering. LastDiscordDeviceId is set either
-        // by the ducker loop (when engine running) or by the Auto button.
-        // ReadDiscordPeakFast just reads the cached device's meter — sub-ms.
+        _tick++;
+        var now = DateTime.UtcNow;
 
-        // Live ducking LED + visualization bar reflect ducker state regardless
-        // of engine state (so user can see during Test, even when stopped).
-        // Discord meter + diagnostic stay live regardless of the Ducking-aktiv
-        // checkbox — the checkbox only governs whether we actually CHANGE Discord
-        // volume, not whether we observe it. That way the user can still use
-        // Auto-detect and see where Discord plays even with ducking disabled.
-        UpdateDuckingLed(_ducker.IsCurrentlyDucking);
-        UpdateDuckLiveMeter();
-        UpdateDiscordDiagnostics();
-        UpdateDiscordPeakMeter();
-
-        if (!_engine.IsRunning)
+        if (_engine.IsRunning)
         {
-            InputMeter.Value = 0; AgcMeter.Value = 50; OutputMeter.Value = 0;
-            InputMeterLabel.Text = "-∞"; AgcMeterLabel.Text = "0"; OutputMeterLabel.Text = "-∞";
-            return;
+            // max-hold since the last frame → no peak is ever missed by the display
+            float inDb = PeakToDb(_engine.TakeInputPeak());
+            float outDb = PeakToDb(_engine.TakeOutputPeak());
+            _inDisp = Math.Max(Finite(inDb), _inDisp - 0.8);    // ~24 dB/s fall, like a VU meter
+            _outDisp = Math.Max(Finite(outDb), _outDisp - 0.8);
+            if (inDb > -50) _lastSignalUtc = now;
+
+            Scope.Push(_inDisp, _outDisp, _ducker.CurrentDuckAmount * _ducker.DuckAmount);
+
+            // the power halo breathes with what you hear
+            double level = Math.Clamp((_outDisp + 48) / 42, 0, 1);
+            PowerHalo.Opacity = 0.15 + 0.85 * level;
+
+            if (_tick % 4 == 0)
+            {
+                InLevelText.Text = DbText(_inDisp);
+                OutLevelText.Text = DbText(_outDisp);
+                var g = _engine.CurrentAgcGainDb;
+                GainText.Text = (g >= 0 ? "+" : "") + g.ToString("0") + " dB";
+            }
         }
-        var inDb = PeakToDb(_engine.CurrentInputPeak);
-        var outDb = PeakToDb(_engine.CurrentOutputPeak);
-        var agcDb = _engine.CurrentAgcGainDb;
 
-        InputMeter.Value = DbToMeter(inDb);
-        OutputMeter.Value = DbToMeter(outDb);
-        AgcMeter.Value = Math.Clamp(50.0 + agcDb * (50.0 / 24.0), 0, 100);
-
-        InputMeterLabel.Text = float.IsNegativeInfinity(inDb) ? "-∞" : $"{inDb:0}";
-        OutputMeterLabel.Text = float.IsNegativeInfinity(outDb) ? "-∞" : $"{outDb:0}";
-        AgcMeterLabel.Text = agcDb >= 0 ? $"+{agcDb:0}" : $"{agcDb:0}";
+        UpdateDiscordLive();
+        if (_tick % 3 == 0) UpdateSourceSignal(now);
+        if (_tick % 5 == 0) UpdateStatus(now);
+        if (_tick % 15 == 0 && FineExpander.IsExpanded) UpdateDiagnostics();
     }
 
-    private float _smoothedDiscordPeak;
-    private void UpdateDiscordPeakMeter()
+    private static double Finite(float db) => float.IsFinite(db) ? db : -90;
+    private static string DbText(double db) => db <= -60 ? "—" : $"{db:0} dB";
+
+    private static float PeakToDb(float linear) =>
+        linear <= 1e-6f ? float.NegativeInfinity : 20f * MathF.Log10(linear);
+
+    private static double DbToMeter(double db) =>
+        double.IsFinite(db) ? Math.Clamp((db + 60.0) * (100.0 / 60.0), 0, 100) : 0;
+
+    private enum Status { Off, Setup, Live, Waiting, Ducking, Lost }
+    private Status _status = (Status)(-1);
+
+    private void UpdateStatus(DateTime now)
     {
-        // FAST direct read from device-level meter — every tick (33ms = 30fps).
-        var raw = _ducker.ReadDiscordPeakFast();
-        // VU-meter smoothing: instant attack, slow release (~70ms tau at 30fps).
-        // Eliminates "choppy" updates caused by sampling-window aliasing.
-        _smoothedDiscordPeak = Math.Max(raw, _smoothedDiscordPeak * 0.65f);
-        var db = PeakToDb(_smoothedDiscordPeak);
-        DiscordPeakMeter.Value = DbToMeter(db);
-        DiscordPeakLabel.Text = float.IsNegativeInfinity(db) ? "-∞" : $"{db:0}";
+        Status s;
+        if (_reconnectTimer.IsEnabled) s = Status.Lost;
+        else if (_engine.IsRunning)
+            s = _ducker.IsCurrentlyDucking ? Status.Ducking
+              : (now - _lastSignalUtc).TotalSeconds < 3 ? Status.Live : Status.Waiting;
+        else s = SetupComplete() ? Status.Off : Status.Setup;
+        if (s == _status) return;
+        _status = s;
+
+        (string key, Brush dot, Brush bg) = s switch
+        {
+            Status.Lost => ("statusLost", RedBrush, Frozen(Color.FromRgb(0x3b, 0x1a, 0x1d))),
+            Status.Ducking => ("statusDucking", AmberBrush, Frozen(Color.FromRgb(0x3a, 0x2f, 0x12))),
+            Status.Live => ("statusLive", GreenBrush, Frozen(Color.FromRgb(0x12, 0x33, 0x29))),
+            Status.Waiting => ("statusWaiting", GreenBrush, Frozen(Color.FromRgb(0x17, 0x26, 0x24))),
+            Status.Setup => ("statusSetup", BlueBrush, Frozen(Color.FromRgb(0x13, 0x2a, 0x3a))),
+            _ => ("statusOff", GreyBrush, Frozen(Color.FromRgb(0x1d, 0x22, 0x2c))),
+        };
+        StatusText.Text = Loc.T(key);
+        StatusDot.Fill = dot;
+        StatusPill.Background = bg;
+        UpdatePowerButton();
     }
 
-    private void UpdateDiscordDiagnostics()
+    private void UpdatePowerButton()
     {
-        var t = Strings(_lang);
-        var discordDevs = _ducker.LastDiscordDeviceNames;
-        DiscordDeviceLabel.Text = string.IsNullOrEmpty(discordDevs)
-            ? $"{t["diagDiscordDev"]} —"
-            : $"{t["diagDiscordDev"]} {discordDevs}";
-        DiscordDeviceLabel.Foreground = string.IsNullOrEmpty(discordDevs)
-            ? (Brush)FindResource("TextTertiary")
-            : (Brush)FindResource("TextSecondary");
+        bool on = _engine.IsRunning;
+        PowerText.Text = Loc.T(on ? "powerStop" : "powerStart");
+        PowerRing.Stroke = on ? GreenBrush : (_reconnectTimer.IsEnabled ? RedBrush : Frozen(Color.FromRgb(0x30, 0x38, 0x46)));
+        PowerIcon.Stroke = on ? GreenBrush : (Brush)FindResource("TextSecondary");
+        PowerText.Foreground = on ? GreenBrush : (Brush)FindResource("TextPrimary");
+        if (!on) PowerHalo.Opacity = 0;
+        PowerHint.Text = on ? Loc.F("powerHintOn", Math.Round(_engine.EstimatedLatencyMs))
+                       : _reconnectTimer.IsEnabled ? Loc.T("engineLost")
+                       : SetupComplete() ? Loc.T("powerHintOff") : Loc.T("powerHintSetup");
+        CompareButton.IsEnabled = on;
     }
 
-    private void UpdateDuckLiveMeter()
+    private void UpdateDiscordLive()
     {
-        // Linear ducking: discord_vol = original * (1 - duck * userAmount).
-        var duck = _ducker.CurrentDuckAmount;
-        var reductionPct = duck * _ducker.DuckAmount * 100f;
-        DuckLiveMeter.Value = Math.Clamp(reductionPct, 0, 100);
-        var remainingPct = 100f - reductionPct;
-        DuckLiveLabel.Text = $"{remainingPct:0}%";
-    }
+        float reduction = _ducker.CurrentDuckAmount * _ducker.DuckAmount;
+        double remaining = 100.0 * (1 - reduction);
+        DuckLiveMeter.Value = remaining;
+        if (_tick % 3 == 0) DuckLiveLabel.Text = $"{remaining:0}%";
 
-    private bool _lastLedState;
-    private int _lastSessionCount = -1;
-    private bool _lastDuckerRunning;
-    private void UpdateDuckingLed(bool ducking)
-    {
-        var sessionCount = _ducker.LastDiscordSessionCount;
-        var ducRunning = _ducker.IsRunning;
-        bool changed = ducking != _lastLedState
-                    || sessionCount != _lastSessionCount
-                    || ducRunning != _lastDuckerRunning;
-        if (!changed) return;
-
-        _lastLedState = ducking;
-        _lastSessionCount = sessionCount;
-        _lastDuckerRunning = ducRunning;
-
-        DuckingLed.Fill = ducking ? LedOn : LedOff;
-
-        var t = Strings(_lang);
-        string text;
-        if (!ducRunning)
-            text = t["ledIdle"];
-        else if (sessionCount == 0)
-            text = t["ledNoDiscord"];
-        else if (ducking)
-            text = $"{t["ledActive"]} · {sessionCount}";
-        else
-            text = $"{t["ledIdle"]} · {sessionCount}";
-        DuckingLedLabel.Text = text;
-
-        DuckingLedLabel.Foreground = (ducking || (ducRunning && sessionCount == 0))
-            ? (Brush)FindResource("TextPrimary")
-            : (Brush)FindResource("TextTertiary");
-
-        // Diagnostic tooltip: show ALL process names with audio sessions,
-        // so user can spot the right name when Discord isn't being matched.
+        if (_tick % 10 != 0) return;
+        var dev = _ducker.LastDiscordDeviceNames;
+        bool found = !string.IsNullOrEmpty(dev) && _ducker.LastDiscordSessionCount > 0
+                     || !string.IsNullOrEmpty(dev) && !_ducker.IsRunning;
+        DiscordStatusText.Text = string.IsNullOrEmpty(dev) ? Loc.T("discordNotFound") : Loc.F("discordFound", dev);
+        DiscordDot.Fill = found ? (_ducker.IsCurrentlyDucking ? AmberBrush : GreenBrush) : GreyBrush;
         var seen = _ducker.LastSeenProcessNames;
-        var tt = string.IsNullOrEmpty(seen)
-            ? Strings(_lang)["ttLedEmpty"]
-            : Strings(_lang)["ttLedSeen"] + "\n  " + seen.Replace(", ", "\n  ");
-        DuckingLedLabel.ToolTip = tt;
-        DuckingLed.ToolTip = tt;
+        DiscordStatusText.ToolTip = string.IsNullOrEmpty(seen)
+            ? Loc.T("discordNoApps")
+            : Loc.T("discordSeen") + "\n  " + seen.Replace(", ", "\n  ");
     }
 
-    private static float PeakToDb(float linear)
+    // "Is vPilot's audio arriving at the source device?" — works even before
+    // Start, straight from the endpoint's peak meter (no capture needed).
+    private void UpdateSourceSignal(DateTime now)
     {
-        if (linear <= 1e-6f) return float.NegativeInfinity;
-        return 20f * MathF.Log10(linear);
+        string? id = (InputDeviceBox.SelectedItem as DeviceItem)?.Id;
+        if (id != _sourceMeterDeviceId)
+        {
+            try { _sourceMeterDevice?.Dispose(); } catch { }
+            _sourceMeterDevice = string.IsNullOrEmpty(id) ? null : ResolveDevice(id);
+            _sourceMeterDeviceId = id;
+        }
+        float peak = 0;
+        try { peak = _sourceMeterDevice?.AudioMeterInformation.MasterPeakValue ?? 0; }
+        catch { _sourceMeterDeviceId = null; }
+        double db = PeakToDb(peak);
+        SourceMeter.Value = DbToMeter(db);
+        if (db > -55) _lastSourceSignalUtc = now;
+        bool signal = (now - _lastSourceSignalUtc).TotalSeconds < 2;
+        SourceSignalText.Text = Loc.T(signal ? "signalYes" : "signalNo");
+        SourceSignalText.Foreground = signal ? GreenBrush : (Brush)FindResource("TextTertiary");
     }
 
-    private static double DbToMeter(float db)
+    private void UpdateDiagnostics()
     {
-        if (float.IsNegativeInfinity(db)) return 0;
-        return Math.Clamp((db + 60.0) * (100.0 / 60.0), 0, 100);
+        var b = _engine.Bridge;
+        DiagText.Text = !_engine.IsRunning || b is null
+            ? Loc.T("diagOff")
+            : Loc.F("diag", _engine.InputFormatDescription ?? "", _engine.OutputFormatDescription ?? "",
+                    b.AverageBufferedMs, b.TargetMs, b.DriftCorrectionPpm, b.Underruns);
     }
 
-    // ============== Devices / Settings ==============
+    // ═══════════════════════════ devices ═══════════════════════════
+
     private async Task LoadDevicesAsync(bool disableWhileLoading = true)
     {
-        // disableWhileLoading=false when called from DropDownOpened — toggling
-        // IsEnabled while the popup is open would force WPF to close the popup
-        // on the same frame, making the dropdown appear to "not open at all".
-        if (disableWhileLoading)
-        {
-            InputDeviceBox.IsEnabled = false;
-            OutputDeviceBox.IsEnabled = false;
-        }
+        // disableWhileLoading=false from DropDownOpened: toggling IsEnabled on an
+        // open popup makes WPF close it immediately.
+        if (disableWhileLoading) { InputDeviceBox.IsEnabled = false; OutputDeviceBox.IsEnabled = false; }
 
-        // Enumerate + extract strings on background thread (COM init can be
-        // ~500 ms cold). Only primitive strings cross back to the UI thread —
-        // MMDevice instances themselves are STA-bound and must NOT cross.
-        var (inputs, outputs) = await Task.Run(() =>
+        // Enumerate off the UI thread (cold COM init can take ~500 ms). Only
+        // strings cross back: MMDevice instances are apartment-bound.
+        var devices = await Task.Run(() =>
         {
             try
             {
-                var enumerator = new MMDeviceEnumerator();
-                var ins = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+                return new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
                     .Select(d => new DeviceItem(d.ID, d.FriendlyName)).ToList();
-                var outs = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-                    .Select(d => new DeviceItem(d.ID, d.FriendlyName)).ToList();
-                return (ins, outs);
             }
-            catch
-            {
-                return (new List<DeviceItem>(), new List<DeviceItem>());
-            }
+            catch { return new List<DeviceItem>(); }
         });
 
-        InputDeviceBox.ItemsSource = inputs;
-        OutputDeviceBox.ItemsSource = outputs;
-
-        // Discord source: same render endpoints + a "(none)" sentinel at the top.
-        var discordChoices = new List<DeviceItem> { new("", Strings(_lang)["discordSrcNone"]) };
-        discordChoices.AddRange(inputs);
-        DiscordSourceBox.ItemsSource = discordChoices;
-
-        if (_settings.InputDeviceId is not null)
-            InputDeviceBox.SelectedItem = inputs.FirstOrDefault(d => d.Id == _settings.InputDeviceId);
-        if (InputDeviceBox.SelectedItem is null && inputs.Count > 0)
-            InputDeviceBox.SelectedIndex = 0;
-
-        if (_settings.OutputDeviceId is not null)
-            OutputDeviceBox.SelectedItem = outputs.FirstOrDefault(d => d.Id == _settings.OutputDeviceId);
-        if (OutputDeviceBox.SelectedItem is null && outputs.Count > 0)
-            OutputDeviceBox.SelectedIndex = 0;
-
-        var savedDisc = _settings.DiscordSourceDeviceId;
-        DiscordSourceBox.SelectedItem = string.IsNullOrEmpty(savedDisc)
-            ? discordChoices[0]
-            : discordChoices.FirstOrDefault(d => d.Id == savedDisc) ?? discordChoices[0];
-
-        if (disableWhileLoading)
+        _suppressDeviceSelectionEvent = true;
+        try
         {
-            InputDeviceBox.IsEnabled = true;
-            OutputDeviceBox.IsEnabled = true;
+            InputDeviceBox.ItemsSource = devices;
+            OutputDeviceBox.ItemsSource = devices.ToList();
+            var discordChoices = new List<DeviceItem> { new("", Loc.T("discordSrcNone")) };
+            discordChoices.AddRange(devices);
+            DiscordSourceBox.ItemsSource = discordChoices;
+
+            InputDeviceBox.SelectedItem = devices.FirstOrDefault(d => d.Id == _settings.InputDeviceId);
+            OutputDeviceBox.SelectedItem = ((List<DeviceItem>)OutputDeviceBox.ItemsSource).FirstOrDefault(d => d.Id == _settings.OutputDeviceId);
+            // New user: preselect nothing for the source (it must be an UNUSED
+            // output, we can't guess it), but the default device for the headset.
+            if (OutputDeviceBox.SelectedItem is null && _settings.OutputDeviceId is null)
+            {
+                try
+                {
+                    using var def = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                    OutputDeviceBox.SelectedItem = ((List<DeviceItem>)OutputDeviceBox.ItemsSource).FirstOrDefault(d => d.Id == def.ID);
+                }
+                catch { }
+            }
+            DiscordSourceBox.SelectedItem = discordChoices.FirstOrDefault(d => d.Id == (_settings.DiscordSourceDeviceId ?? "")) ?? discordChoices[0];
         }
+        finally { _suppressDeviceSelectionEvent = false; }
+
+        if (disableWhileLoading) { InputDeviceBox.IsEnabled = true; OutputDeviceBox.IsEnabled = true; }
+        UpdateSetupState();
     }
 
     private static MMDevice? ResolveDevice(string id)
     {
-        try
-        {
-            // COM is warm at this point — sub-10 ms lookup on UI thread.
-            return new MMDeviceEnumerator().GetDevice(id);
-        }
+        try { return new MMDeviceEnumerator().GetDevice(id); }
         catch { return null; }
     }
+
+    private bool SetupComplete() =>
+        InputDeviceBox.SelectedItem is DeviceItem i && OutputDeviceBox.SelectedItem is DeviceItem o && i.Id != o.Id;
+
+    private void UpdateSetupState()
+    {
+        var src = (InputDeviceBox.SelectedItem as DeviceItem)?.FriendlyName;
+        var dst = (OutputDeviceBox.SelectedItem as DeviceItem)?.FriendlyName;
+        SetupSummary.Text = src is null || dst is null ? "" : $"{Truncate(src, 34)}  →  {Truncate(dst, 34)}";
+        if (!SetupComplete()) SetupExpander.IsExpanded = true;
+        _status = (Status)(-1);   // re-evaluate pill + power hint
+        UpdateStatus(DateTime.UtcNow);
+    }
+
+    private bool _suppressDeviceSelectionEvent;
+
+    private async void DeviceBox_DropDownOpened(object sender, EventArgs e)
+    {
+        // pick up devices plugged in since the last look (USB, Bluetooth)
+        await LoadDevicesAsync(disableWhileLoading: false);
+    }
+
+    private void DeviceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loaded || _suppressDeviceSelectionEvent) return;
+        PersistSettings();
+        UpdateSetupState();
+        ApplyAllToDucker();
+        if (_engine.IsRunning)
+        {
+            // switch devices on the fly — a brief gap, like changing tracks
+            StopEngine();
+            StartEngine(showErrors: true);
+        }
+    }
+
+    private void DiscordSourceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loaded || _suppressDeviceSelectionEvent) return;
+        if (DiscordSourceBox.SelectedItem is DeviceItem item)
+            _ducker.LastDiscordDeviceId = _ducker.PinnedDeviceId = string.IsNullOrEmpty(item.Id) ? null : item.Id;
+        ApplyAllToDucker();
+        PersistSettings();
+    }
+
+    private async void TestToneButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (OutputDeviceBox.SelectedItem is not DeviceItem item) return;
+        var dev = ResolveDevice(item.Id);
+        if (dev is null) return;
+        TestToneButton.IsEnabled = false;
+        try { await TestTone.PlayAsync(dev); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "PilotEars", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally { dev.Dispose(); TestToneButton.IsEnabled = true; }
+    }
+
+    // ═══════════════════════════ settings ═══════════════════════════
 
     private void ApplySettingsToUi()
     {
@@ -584,16 +590,15 @@ public partial class MainWindow : Window
         DuckEnabledBox.IsChecked = _settings.DuckEnabled;
         DuckAmountSlider.Value = _settings.DuckAmount;
         DuckThresholdSlider.Value = 20.0 * Math.Log10(Math.Max(_settings.DuckThreshold, 1e-6f));
-        // DuckDeviceMasterAlso is decided per-tick in ApplyAllToDucker() based on
-        // whether Discord plays on the same device as PilotEars output.
-        // Auto-start checkboxes
         AutoStartWithWindowsBox.IsChecked = AutoStart.IsEnabled;
         AutoEngageOnVPilotBox.IsChecked = _settings.AutoEngageOnVPilot;
         MinimizeToTrayBox.IsChecked = _settings.MinimizeToTray;
         StartMinimizedBox.IsChecked = _settings.StartMinimized;
         if (_settings.MinimizeToTray) EnsureTrayIcon();
+        DuckControls.Opacity = _settings.DuckEnabled ? 1 : 0.45;
         ApplyAllToDucker();
         UpdateLabels();
+        HighlightMatchingMode();
     }
 
     private void PersistSettings()
@@ -617,77 +622,76 @@ public partial class MainWindow : Window
 
     private void UpdateLabels()
     {
-        if (LatencyLabel is null || TargetLabel is null || CeilingLabel is null ||
-            ReleaseLabel is null || LookaheadLabel is null || PanLabel is null ||
-            DuckAmountLabel is null || DuckThresholdLabel is null)
-            return;
-        LatencyLabel.Text = $"{(int)LatencySlider.Value}";
-        TargetLabel.Text = $"{TargetSlider.Value:0.#}";
-        LookaheadLabel.Text = $"{(int)LookaheadSlider.Value}";
-        CeilingLabel.Text = $"{CeilingSlider.Value:0.#}";
-        ReleaseLabel.Text = $"{(int)ReleaseSlider.Value}";
+        if (!_uiBuilt) return;
+        TargetLabel.Text = $"{TargetSlider.Value:0} dB";
+        Scope.TargetDb = TargetSlider.Value;
         var p = PanSlider.Value;
-        var t = Strings(_lang);
-        PanLabel.Text = Math.Abs(p) < 0.05 ? t["panCenter"] : (p < 0 ? $"L{(int)(-p * 100)}" : $"R{(int)(p * 100)}");
-        // Linear: 50% = halves volume, 100% = mute. Crank toward 100% for strong ducking.
-        var duckPct = (int)(DuckAmountSlider.Value * 100);
-        DuckAmountLabel.Text = $"{duckPct}%";
-        DuckAmountSlider.ToolTip = $"{duckPct}% volume reduction (0 = no duck, 100 = mute)";
-        DuckThresholdLabel.Text = $"{(int)DuckThresholdSlider.Value}";
+        PanLabel.Text = Math.Abs(p) < 0.05 ? Loc.T("center")
+                      : p < 0 ? $"{Loc.T("left")} {(int)(-p * 100)}" : $"{Loc.T("right")} {(int)(p * 100)}";
+        DuckAmountLabel.Text = $"−{DuckAmountSlider.Value * 100:0}%";
+        CeilingLabel.Text = $"{CeilingSlider.Value:0.#}";
+        ReleaseLabel.Text = $"{ReleaseSlider.Value:0}";
+        LookaheadLabel.Text = $"{LookaheadSlider.Value:0}";
+        LatencyLabel.Text = $"{LatencySlider.Value:0}";
+        DuckThresholdLabel.Text = $"{DuckThresholdSlider.Value:0}";
     }
 
-    // ============== Start / Stop / Bypass ==============
+    // ═══════════════════════════ start / stop ═══════════════════════════
+
     private void OnEngineLost(Exception? ex)
     {
-        if (!_engine.IsRunning) return;   // both capture + playback fire — handle once
+        if (!_engine.IsRunning) return;   // capture + playback both report it — handle once
         StopEngine();
         _reconnectAttempts = 0;
-        var t = Strings(_lang);
-        RouteInfoLabel.Text = t["engineLost"] + (ex is null ? "" : $"\n({Truncate(ex.Message, 60)})");
         _reconnectTimer.Start();
+        PowerHint.ToolTip = ex?.Message;
+        UpdateStatus(DateTime.UtcNow);
     }
 
     private void ReconnectTimer_Tick(object? sender, EventArgs e)
     {
         if (_engine.IsRunning) { _reconnectTimer.Stop(); return; }
         _reconnectAttempts++;
-        if (StartEngine(showErrors: false))
-        {
-            _reconnectTimer.Stop();
-            return;
-        }
-        var t = Strings(_lang);
-        RouteInfoLabel.Text = $"{t["engineLost"]}\n{t["reconnecting"]} ({_reconnectAttempts})";
+        if (StartEngine(showErrors: false)) _reconnectTimer.Stop();
+        PowerHint.Text = $"{Loc.T("engineLost")} ({_reconnectAttempts})";
     }
 
     private void StartStopButton_Click(object sender, RoutedEventArgs e)
     {
-        // A manual click always wins over the background reconnect.
-        _reconnectTimer.Stop();
+        _reconnectTimer.Stop();   // a manual click always wins over the background reconnect
         if (_engine.IsRunning) StopEngine();
         else StartEngine(showErrors: true);
     }
 
     private void StopEngine()
     {
-        var t = Strings(_lang);
         _ducker.Stop();
         _engine.Stop();
-        StartStopButton.Content = t["btnStart"];
-        StartStopButton.ToolTip = t["ttStart"];
-        RouteInfoLabel.Text = t["stoppedHint"];
-        BypassButton.IsEnabled = false;
+        Scope.Clear();
+        _inDisp = _outDisp = -90;
+        InLevelText.Text = OutLevelText.Text = GainText.Text = "—";
+        _status = (Status)(-1);
+        UpdateStatus(DateTime.UtcNow);
     }
 
     private bool StartEngine(bool showErrors)
     {
-        var t = Strings(_lang);
-        if (InputDeviceBox.SelectedItem is not DeviceItem inItem ||
-            OutputDeviceBox.SelectedItem is not DeviceItem outItem)
+        if (InputDeviceBox.SelectedItem is not DeviceItem inItem || OutputDeviceBox.SelectedItem is not DeviceItem outItem)
         {
             if (showErrors)
-                MessageBox.Show(this, t["pickDevicesMsg"], "PilotEars",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            {
+                SetupExpander.IsExpanded = true;
+                MessageBox.Show(this, Loc.T("pickDevices"), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            return false;
+        }
+        if (inItem.Id == outItem.Id)
+        {
+            if (showErrors)
+            {
+                SetupExpander.IsExpanded = true;
+                MessageBox.Show(this, Loc.T("sameDevices"), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
             return false;
         }
         var inDev = ResolveDevice(inItem.Id);
@@ -695,8 +699,8 @@ public partial class MainWindow : Window
         if (inDev is null || outDev is null)
         {
             if (showErrors)
-                MessageBox.Show(this, t["audioStartErr"] + "\n\nDevice no longer available.",
-                    "PilotEars", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, Loc.T("startErr") + "\n\nDevice no longer available.", "PilotEars",
+                                MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
         try
@@ -704,33 +708,23 @@ public partial class MainWindow : Window
             _engine.Start(inDev, outDev, (int)LatencySlider.Value);
             ApplyAllToEngine();
             ApplyAllToDucker();
-            _engine.Bypass = _bypass;
-            // Re-prime the Discord device from the dropdown before starting the
-            // ducker. A previous Stop() nulls LastDiscordDeviceId; without this
-            // the loop would free-scan and could pick the wrong device.
-            if (DiscordSourceBox.SelectedItem is DeviceItem dSel && !string.IsNullOrEmpty(dSel.Id))
-                _ducker.LastDiscordDeviceId = dSel.Id;
-            // Always start the ducker loop when the engine starts. The loop
-            // gates actual volume changes on _ducker.Enabled, so when "Ducking
-            // aktiv" is unchecked it still scans + updates the meter/diagnostic
-            // but doesn't touch Discord's volume.
+            _engine.Bypass = false;
+            // A device the user picked restricts ducking to it; automatic = every device.
+            var pinned = (DiscordSourceBox.SelectedItem as DeviceItem)?.Id;
+            _ducker.PinnedDeviceId = string.IsNullOrEmpty(pinned) ? null : pinned;
+            if (_ducker.PinnedDeviceId is not null) _ducker.LastDiscordDeviceId = _ducker.PinnedDeviceId;
+            // The loop always runs (detection + meters); Enabled gates volume changes.
             _ducker.Start();
-            StartStopButton.Content = t["btnStop"];
-            StartStopButton.ToolTip = t["ttStop"];
-            BypassButton.IsEnabled = true;
-            var totalLatency = (int)LatencySlider.Value + (int)LookaheadSlider.Value;
-            RouteInfoLabel.Text =
-                $"{t["runCapturing"]}: {Truncate(inItem.FriendlyName, 30)}\n" +
-                $"{t["runPlaying"]}: {Truncate(outItem.FriendlyName, 30)}\n" +
-                $"{t["runLatency"]} ≈ {totalLatency} ms";
+            _lastSignalUtc = DateTime.MinValue;
             PersistSettings();
+            _status = (Status)(-1);
+            UpdateStatus(DateTime.UtcNow);
             return true;
         }
         catch (Exception ex)
         {
             if (showErrors)
-                MessageBox.Show(this, $"{t["audioStartErr"]}\n\n{ex.Message}", "PilotEars",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, $"{Loc.T("startErr")}\n\n{ex.Message}", "PilotEars", MessageBoxButton.OK, MessageBoxImage.Error);
             _engine.Stop();
             return false;
         }
@@ -753,108 +747,156 @@ public partial class MainWindow : Window
         _ducker.AttackMs = Math.Max(1, _settings.DuckAttackMs);
         _ducker.ReleaseMs = Math.Max(1, _settings.DuckReleaseMs);
 
-        // Auto-pick duck mechanic by comparing Discord's device with PilotEars
-        // output. If they match, per-app SimpleAudioVolume is enough and we must
-        // NOT touch device-master (would also quiet the radio). If they differ,
-        // Discord is on a separate physical device (e.g. Anker speakerphone) and
-        // we duck the master + mute that device — per-app on its own often gets
-        // ignored by USB DSP speakers.
-        string? discordDevId = null;
-        if (DiscordSourceBox.SelectedItem is DeviceItem dItem && !string.IsNullOrEmpty(dItem.Id))
-            discordDevId = dItem.Id;
-
-        string? outputDevId = null;
-        if (OutputDeviceBox.SelectedItem is DeviceItem oItem && !string.IsNullOrEmpty(oItem.Id))
-            outputDevId = oItem.Id;
-
-        bool separateDevice = !string.IsNullOrEmpty(discordDevId)
-                              && !string.IsNullOrEmpty(outputDevId)
-                              && !string.Equals(discordDevId, outputDevId, StringComparison.OrdinalIgnoreCase);
-        _ducker.DuckDeviceMasterAlso = separateDevice;
+        // Discord on its own device (e.g. a USB speakerphone): duck + mute that
+        // device's master, per-app volume alone is often ignored by USB DSPs.
+        // Same device as the radio: per-app only (must not quiet the radio).
+        string? discordDevId = (DiscordSourceBox.SelectedItem as DeviceItem)?.Id;
+        string? outputDevId = (OutputDeviceBox.SelectedItem as DeviceItem)?.Id;
+        _ducker.DuckDeviceMasterAlso = !string.IsNullOrEmpty(discordDevId) && !string.IsNullOrEmpty(outputDevId)
+                                       && !string.Equals(discordDevId, outputDevId, StringComparison.OrdinalIgnoreCase);
     }
 
-    private void BypassButton_Click(object sender, RoutedEventArgs e)
+    // Hold-to-compare: the limiter keeps its delay in bypass, so A/B has no time jump.
+    private void CompareButton_Down(object sender, MouseButtonEventArgs e)
     {
-        _bypass = !_bypass;
-        _engine.Bypass = _bypass;
-        var t = Strings(_lang);
-        BypassButton.Content = _bypass ? t["btnProcess"] : t["btnBypass"];
-        BypassButton.ToolTip = _bypass ? t["ttProcess"] : t["ttBypass"];
-        BypassButton.Background = _bypass
-            ? new SolidColorBrush(Color.FromRgb(0xf9, 0x73, 0x16))
-            : new SolidColorBrush(Color.FromRgb(0x2a, 0x2d, 0x35));
+        if (!_engine.IsRunning) return;
+        _engine.Bypass = true;
+        CompareButton.BorderBrush = AmberBrush;
+        CompareButton.Foreground = AmberBrush;
+        CompareButton.CaptureMouse();
+        e.Handled = true;
     }
 
-    // ============== Slider event handlers ==============
-    // Manual slider tweak clears the "active preset" highlight (since values
-    // no longer match a clean preset). Programmatic ApplyPreset sets the flag
-    // so its slider writes don't immediately clear the highlight it's about to set.
-    private void ClearPresetIfManual()
+    private void CompareButton_Up(object sender, EventArgs e)
     {
-        if (_loaded && !_applyingPreset && _activePreset is not null)
-            SetActivePreset(null);
+        if (!_engine.Bypass && CompareButton.BorderBrush != AmberBrush) return;
+        _engine.Bypass = false;
+        CompareButton.ClearValue(Button.BorderBrushProperty);
+        CompareButton.ClearValue(Button.ForegroundProperty);
+        if (CompareButton.IsMouseCaptured) CompareButton.ReleaseMouseCapture();
     }
+
+    // ═══════════════════════════ sliders ═══════════════════════════
 
     private void LatencySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateLabels();
+
     private void TargetSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
         if (_loaded) _engine.NormalizerTargetDb = (float)TargetSlider.Value;
         ClearPresetIfManual();
     }
+
     private void CeilingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
         if (_loaded) _engine.LimiterCeilingDb = (float)CeilingSlider.Value;
         ClearPresetIfManual();
     }
+
     private void LookaheadSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
         if (_loaded) _engine.LimiterLookaheadMs = (float)LookaheadSlider.Value;
         ClearPresetIfManual();
     }
+
     private void ReleaseSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
         if (_loaded) _engine.LimiterReleaseMs = (float)ReleaseSlider.Value;
         ClearPresetIfManual();
     }
+
     private void PanSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
         if (_loaded) _engine.Pan = (float)PanSlider.Value;
     }
+
     private void DuckEnabled_Changed(object sender, RoutedEventArgs e)
     {
+        DuckControls.Opacity = DuckEnabledBox.IsChecked == true ? 1 : 0.45;
         if (!_loaded) return;
-        // Enabled=false makes the ducker loop set shouldDuck=false and restore
-        // all volumes. The loop itself keeps running so Discord detection,
-        // peak meter, and diagnostic stay live — the user can still configure
-        // and verify their Discord device while ducking is paused.
+        // The loop keeps running (detection + meters); Enabled=false restores volumes.
         _ducker.Enabled = DuckEnabledBox.IsChecked == true;
         _settings.DuckEnabled = _ducker.Enabled;
         _settings.Save();
     }
+
     private void DuckAmountSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
         if (_loaded) _ducker.DuckAmount = (float)DuckAmountSlider.Value;
     }
+
     private void DuckThresholdSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         UpdateLabels();
-        if (!_loaded) return;
-        _ducker.TriggerThreshold = (float)Math.Pow(10.0, DuckThresholdSlider.Value / 20.0);
+        if (_loaded) _ducker.TriggerThreshold = (float)Math.Pow(10.0, DuckThresholdSlider.Value / 20.0);
     }
 
-    // ============== Presets ==============
+    // ═══════════════════════════ modes / presets ═══════════════════════════
+
     private bool _applyingPreset;
     private string? _activePreset;
-    // True when the currently active preset is one of the user's custom slots,
-    // false when it's a builtin. Needed to keep highlight unambiguous when a
-    // custom preset has the same name as a builtin (e.g. user saved "VATSIM").
-    private bool _activePresetIsCustom;
+    private bool _activePresetIsCustom;   // a custom preset may share a builtin's name
+
+    private record struct Mode(float Target, float Ceiling, float Release, float Lookahead, float Latency);
+
+    // VATSIM = reference values users confirmed for VATSIM radio.
+    private static Mode BuiltinMode(string name) => name switch
+    {
+        "VATSIM" => new(-18f, -3f, 200f, 150f, 170f),
+        "Live" => new(-15f, -3f, 50f, 5f, float.NaN),
+        "Aggressive" => new(-12f, -3f, 30f, 5f, float.NaN),
+        _ => new(-20f, -1f, 100f, 0f, float.NaN),   // Minimal
+    };
+
+    private void BuildModeCards()
+    {
+        ModeGrid.Children.Clear();
+        _modeButtons.Clear();
+        for (int i = 0; i < BuiltinModes.Length; i++)
+        {
+            var name = BuiltinModes[i];
+            var btn = new Button
+            {
+                Style = (Style)FindResource("ModeCard"),
+                Margin = new Thickness(0, 0, i < BuiltinModes.Length - 1 ? 10 : 0, 0),
+            };
+            btn.Click += (_, _) =>
+            {
+                var m = BuiltinMode(name);
+                ApplyPreset(m.Target, m.Ceiling, m.Release, m.Lookahead, latency: m.Latency);
+                SetActivePreset(name);
+            };
+            ModeGrid.Children.Add(btn);
+            _modeButtons[name] = btn;
+        }
+        UpdateModeTexts();
+    }
+
+    private void UpdateModeTexts()
+    {
+        foreach (var (name, btn) in _modeButtons)
+        {
+            var m = BuiltinMode(name);
+            var panel = new StackPanel();
+            panel.Children.Add(new TextBlock { Text = Loc.T("mode." + name), FontSize = 14, FontWeight = FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock
+            {
+                Text = Loc.T($"mode.{name}.d"), Style = (Style)FindResource("Hint"), FontSize = 11.5, Margin = new Thickness(0, 3, 0, 0),
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"{m.Target:0} dB · " + (m.Lookahead > 0 ? Loc.F("modeLa", m.Lookahead) : Loc.T("modeNoLa")),
+                Style = (Style)FindResource("Hint"), FontSize = 10.5, Margin = new Thickness(0, 6, 0, 0),
+                Foreground = (Brush)FindResource("TextTertiary"),
+            });
+            btn.Content = panel;
+        }
+    }
 
     private void ApplyPreset(float target, float ceiling, float release, float lookahead,
                              float pan = float.NaN, float latency = float.NaN)
@@ -870,6 +912,12 @@ public partial class MainWindow : Window
             if (!float.IsNaN(latency)) LatencySlider.Value = latency;
         }
         finally { _applyingPreset = false; }
+        PersistSettings();
+    }
+
+    private void ClearPresetIfManual()
+    {
+        if (_loaded && !_applyingPreset && _activePreset is not null) SetActivePreset(null);
     }
 
     private void SetActivePreset(string? name, bool isCustom = false)
@@ -879,83 +927,72 @@ public partial class MainWindow : Window
         UpdatePresetHighlight();
     }
 
-    private void UpdatePresetHighlight()
+    // On start: light up the mode whose values the saved settings still match.
+    private void HighlightMatchingMode()
     {
-        if (PresetBtnVatsim is null) return;
-        var normal = (Style)FindResource("PresetButton");
-        var active = (Style)FindResource("PresetButtonActive");
-
-        // Builtins only light up when the active preset is a builtin — never
-        // when a custom preset happens to share the same name.
-        bool builtinActive = !_activePresetIsCustom;
-        PresetBtnVatsim.Style     = builtinActive && _activePreset == "VATSIM"     ? active : normal;
-        PresetBtnLive.Style       = builtinActive && _activePreset == "Live"       ? active : normal;
-        PresetBtnAggressive.Style = builtinActive && _activePreset == "Aggressive" ? active : normal;
-        PresetBtnMinimal.Style    = builtinActive && _activePreset == "Minimal"    ? active : normal;
-
-        // Custom row: highlight by name, but only when a custom preset is active.
-        foreach (var child in PresetsPanel.Children)
+        foreach (var name in BuiltinModes)
         {
-            if (child is Button btn && btn.Content is string s)
-                btn.Style = _activePresetIsCustom && s == _activePreset ? active : normal;
+            var m = BuiltinMode(name);
+            if (Math.Abs(TargetSlider.Value - m.Target) < 0.01 && Math.Abs(CeilingSlider.Value - m.Ceiling) < 0.01 &&
+                Math.Abs(ReleaseSlider.Value - m.Release) < 0.5 && Math.Abs(LookaheadSlider.Value - m.Lookahead) < 0.5)
+            {
+                SetActivePreset(name);
+                return;
+            }
         }
+        SetActivePreset(null);
     }
 
-    // VATSIM = reference "Katie tool" values: target -18, ceiling -3, release 200,
-    // look-ahead 150, latency 170. User confirmed this is what works for them.
-    private void Preset_VATSIM(object sender, RoutedEventArgs e)      { ApplyPreset(-18f, -3f, 200f, 150f, latency: 170f); SetActivePreset("VATSIM"); }
-    // Live = low-latency (was the old "VATSIM" — for users who want minimal delay)
-    private void Preset_Live(object sender, RoutedEventArgs e)        { ApplyPreset(-15f, -3f, 50f, 5f);    SetActivePreset("Live"); }
-    private void Preset_Aggressive(object sender, RoutedEventArgs e)  { ApplyPreset(-12f, -3f, 30f, 5f);    SetActivePreset("Aggressive"); }
-    private void Preset_Minimal(object sender, RoutedEventArgs e)     { ApplyPreset(-20f, -1f, 100f, 0f);   SetActivePreset("Minimal"); }
+    private void UpdatePresetHighlight()
+    {
+        var normal = (Style)FindResource("ModeCard");
+        var active = (Style)FindResource("ModeCardActive");
+        foreach (var (name, btn) in _modeButtons)
+            btn.Style = !_activePresetIsCustom && _activePreset == name ? active : normal;
+
+        var chip = (Style)FindResource("Chip");
+        var chipActive = (Style)FindResource("ChipActive");
+        foreach (var child in CustomPresetsPanel.Children)
+            if (child is Button b && b.Tag is PresetData p)
+                b.Style = _activePresetIsCustom && p.Name == _activePreset ? chipActive : chip;
+    }
 
     private void RebuildPresetButtons()
     {
-        PresetsPanel.Children.Clear();
-        var presetStyle = (Style)FindResource("PresetButton");
+        CustomPresetsPanel.Children.Clear();
+        if (_settings.CustomPresets.Count > 0)
+            CustomPresetsPanel.Children.Add(new TextBlock
+            {
+                Text = Loc.T("myModes"), Style = (Style)FindResource("Label"),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 10, 6),
+            });
 
         foreach (var p in _settings.CustomPresets)
         {
-            var btn = new Button { Style = presetStyle, Content = p.Name };
             var captured = p;
+            var btn = new Button { Style = (Style)FindResource("Chip"), Content = p.Name, Tag = p };
             btn.Click += (_, _) =>
             {
                 ApplyPreset(captured.TargetDb, captured.CeilingDb, captured.ReleaseMs, captured.LookaheadMs, captured.Pan);
                 SetActivePreset(captured.Name, isCustom: true);
             };
-
-            var menu = new System.Windows.Controls.ContextMenu();
-            var del = new System.Windows.Controls.MenuItem { Header = Strings(_lang)["btnDeletePreset"] };
+            var del = new MenuItem { Header = Loc.T("deletePreset") };
             del.Click += (_, _) => { _settings.CustomPresets.Remove(captured); _settings.Save(); RebuildPresetButtons(); };
-            menu.Items.Add(del);
-            btn.ContextMenu = menu;
-
-            PresetsPanel.Children.Add(btn);
+            btn.ContextMenu = new ContextMenu { Items = { del } };
+            CustomPresetsPanel.Children.Add(btn);
         }
 
-        // Subtle "+" button at end (ghost style, not screaming for attention)
-        var add = new Button
-        {
-            Style = presetStyle,
-            Content = "+",
-            FontSize = 14,
-            FontWeight = FontWeights.Bold,
-            Padding = new Thickness(10, 4, 10, 4),
-            ToolTip = Strings(_lang)["dlgSaveTitle"],
-        };
+        var add = new Button { Style = (Style)FindResource("Chip"), Content = Loc.T("saveMode"), Foreground = BlueBrush, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent };
         add.Click += SavePreset_Click;
-        PresetsPanel.Children.Add(add);
+        CustomPresetsPanel.Children.Add(add);
+        UpdatePresetHighlight();
     }
 
     private void SavePreset_Click(object sender, RoutedEventArgs e)
     {
-        var t = Strings(_lang);
-        var dlg = new PresetNameDialog(t["dlgSaveTitle"], t["dlgSavePrompt"],
-                                       t["btnSavePreset"], t["btnCancel"]) { Owner = this };
+        var dlg = new PresetNameDialog(Loc.T("dlgSaveTitle"), Loc.T("dlgSavePrompt"), Loc.T("btnSave"), Loc.T("btnCancel")) { Owner = this };
         if (dlg.ShowDialog() != true) return;
-
         var name = dlg.PresetName;
-        // overwrite if name already exists
         _settings.CustomPresets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
         _settings.CustomPresets.Add(new PresetData
         {
@@ -968,387 +1005,132 @@ public partial class MainWindow : Window
         });
         _settings.Save();
         RebuildPresetButtons();
+        SetActivePreset(name, isCustom: true);
     }
 
-    // ============== Language ==============
-    private void LangButton_Click(object sender, RoutedEventArgs e)
-    {
-        var btn = (ToggleButton)sender;
-        var lang = btn == LangDeButton ? "DE" : "EN";
-        SetLanguage(lang);
-    }
+    // ═══════════════════════════ language ═══════════════════════════
+
+    private void LangButton_Click(object sender, RoutedEventArgs e) =>
+        SetLanguage(sender == LangDeButton ? "DE" : "EN");
 
     private void SetLanguage(string lang)
     {
         _lang = lang;
+        Loc.Lang = lang;
         LangDeButton.IsChecked = lang == "DE";
         LangEnButton.IsChecked = lang == "EN";
-        var t = Strings(lang);
-
-        TaglineLabel.Text = t["tagline"];
-        PresetLabel.Text = t["preset"];
-        CustomPresetLabel.Text = t["customPresets"];
-        SectionDevices.Text = t["sectionDevices"];
-        SectionNormalizer.Text = t["sectionNormalizer"];
-        SectionLimiter.Text = t["sectionLimiter"];
-        SectionPan.Text = t["sectionPan"];
-        SectionDiscord.Text = t["sectionDiscord"];
-        SectionLevels.Text = t["sectionLevels"];
-
-        LabelSource.Text = t["labelSource"];
-        LabelOutput.Text = t["labelOutput"];
-        LabelDiscordSrc.Text = t["labelDiscordSrc"];
-        LabelLatency.Text = t["labelLatency"];
-        LabelTarget.Text = t["labelTarget"];
-        LabelCeiling.Text = t["labelCeiling"];
-        LabelRelease.Text = t["labelRelease"];
-        LabelLookahead.Text = t["labelLookahead"];
-        LabelDuckAmount.Text = t["labelDuckAmount"];
-        LabelDuckThreshold.Text = t["labelDuckThreshold"];
-        LabelMeterInput.Text = t["meterInput"];
-        LabelMeterAgc.Text = t["meterAgc"];
-        LabelMeterOutput.Text = t["meterOutput"];
-        LabelMeterDiscord.Text = t["meterDiscord"];
-        LabelAutoStart.Text = t["labelAutoStart"];
-        LabelAutoEngage.Text = t["labelAutoEngage"];
-        LabelMinTray.Text = t["labelMinTray"];
-        LabelStartMin.Text = t["labelStartMin"];
-
-        DuckEnabledBox.Content = t["enableDucking"];
-        VersionLabel.Text = t["version"];
-        if (UpdateBanner.Visibility == Visibility.Visible)
-            UpdateBanner.Content = t["updateReady"];
-
-        StartStopButton.Content = _engine.IsRunning ? t["btnStop"] : t["btnStart"];
-        BypassButton.Content = _bypass ? t["btnProcess"] : t["btnBypass"];
-        StartStopButton.ToolTip = _engine.IsRunning ? t["ttStop"] : t["ttStart"];
-        BypassButton.ToolTip = _bypass ? t["ttProcess"] : t["ttBypass"];
-        LatencySlider.ToolTip = t["ttLatency"];
-        TestDuckButton.Content = t["btnTest"];
-        TestDuckButton.ToolTip = t["ttTest"];
-        DuckingLedLabel.Text = _lastLedState ? t["ledActive"] : t["ledIdle"];
-        LabelDuckLive.Text = t["labelDuckLive"];
-
-        if (!_engine.IsRunning) RouteInfoLabel.Text = t["stoppedHint"];
-
-        FooterPre.Text = t["footerPre"];
-        FooterPost.Text = t["footerPost"];
-
-        // Invalidate LED state cache so UpdateDuckingLed re-renders the label
-        // with the new language (it otherwise early-returns on unchanged state).
-        _lastSessionCount = -1;
-
+        ApplyTexts(this);
+        Scope.TargetLabel = Loc.T("scopeTarget");
+        Scope.EmptyText = Loc.T("scopeEmpty");
+        Scope.InvalidateVisual();
+        FooterPre.Text = Loc.T("footerPre");
+        FooterPost.Text = Loc.T("footerPost");
+        if (UpdateBanner.Visibility == Visibility.Visible) UpdateBanner.Content = Loc.T("updateReady");
+        UpdateModeTexts();
+        RebuildPresetButtons();
+        RebuildTrayMenu();
         UpdateLabels();
-        if (_loaded) RebuildPresetButtons();
+        if (DiscordSourceBox.ItemsSource is List<DeviceItem> items && items.Count > 0 && items[0].Id == "")
+        {
+            // relabel the "(automatic)" entry without losing the selection
+            var sel = DiscordSourceBox.SelectedIndex;
+            items[0] = new DeviceItem("", Loc.T("discordSrcNone"));
+            DiscordSourceBox.Items.Refresh();
+            DiscordSourceBox.SelectedIndex = sel;
+        }
+        _status = (Status)(-1);
+        UpdateStatus(DateTime.UtcNow);
+        if (_loaded) PersistSettings();
     }
 
-    private static Dictionary<string, string> Strings(string lang) => lang == "DE" ? _de : _en;
-
-    private static readonly Dictionary<string, string> _en = new()
+    // Elements carry their text key in Tag; "<key>.tip" becomes the tooltip.
+    private static void ApplyTexts(DependencyObject root)
     {
-        ["version"]            = "v1.7.0 · VATSIM voice polish",
-        ["updateReady"]        = "Update ready — click to restart",
-        ["tagline"]            = "Real-time audio polishing for VATSIM radio. Evens out quiet and loud pilots, prevents peaks, and ducks Discord automatically.",
-        ["preset"]             = "Preset:",
-        ["customPresets"]      = "My presets:",
-        ["sectionDevices"]     = "AUDIO DEVICES",
-        ["sectionNormalizer"]  = "NORMALIZER (AUTO LEVEL)",
-        ["sectionLimiter"]     = "BRICK-WALL LIMITER",
-        ["sectionPan"]         = "PAN (L ← CENTER → R)",
-        ["sectionDiscord"]     = "DISCORD AUTO-DUCKING",
-        ["sectionLevels"]      = "LIVE LEVELS",
-        ["labelSource"]        = "Source (unused output device vPilot routes to)",
-        ["labelOutput"]        = "Output (your headset)",
-        ["labelLatency"]       = "Latency (ms)",
-        ["labelTarget"]        = "Target loudness (dB)",
-        ["labelCeiling"]       = "Ceiling (dB)",
-        ["labelRelease"]       = "Release (ms)",
-        ["labelLookahead"]     = "Look-ahead (ms) — 0 = zero added latency",
-        ["labelDuckAmount"]    = "Duck amount (% reduction)",
-        ["labelDuckThreshold"] = "Trigger threshold (dB)",
-        ["meterInput"]         = "Input",
-        ["meterAgc"]           = "AGC gain",
-        ["meterOutput"]        = "Output",
-        ["meterDiscord"]       = "Discord",
-        ["enableDucking"]      = "Enable ducking",
-        ["btnStart"]           = "Start",
-        ["btnStop"]            = "Stop",
-        ["btnBypass"]          = "Bypass",
-        ["btnProcess"]         = "Process",
-        ["panCenter"]          = "C",
-        ["stoppedHint"]        = "Stopped. Pick a non-monitored source (an output that's not connected to your speakers).",
-        ["engineLost"]         = "Audio device lost (unplugged or asleep?).",
-        ["reconnecting"]       = "Reconnecting…",
-        ["runCapturing"]       = "Capturing",
-        ["runPlaying"]         = "Playing to",
-        ["runLatency"]         = "Latency",
-        ["pickDevicesMsg"]     = "Pick an input and output device first.",
-        ["audioStartErr"]      = "Could not start audio:",
-        ["btnSavePreset"]      = "Save",
-        ["btnDeletePreset"]    = "Delete",
-        ["btnCancel"]          = "Cancel",
-        ["dlgSaveTitle"]       = "Save preset",
-        ["dlgSavePrompt"]      = "Preset name:",
-        ["ttStart"]            = "Begin audio capture + processing",
-        ["ttStop"]             = "Stop audio capture",
-        ["ttBypass"]           = "Skip normalizer + limiter to hear raw audio (A/B compare)",
-        ["ttProcess"]          = "Re-enable normalizer + limiter",
-        ["ttLatency"]          = "Buffer size. Lower = less delay, higher = more stable. Takes effect after Stop+Start.",
-        ["ledActive"]          = "ducking",
-        ["ledIdle"]            = "idle",
-        ["ledNoDiscord"]       = "Discord not found",
-        ["btnTest"]            = "Test ducking",
-        ["testRunning"]        = "Ducking…",
-        ["testOk"]             = "✓ Found",
-        ["testFailed"]         = "✗ No Discord audio",
-        ["ttTest"]             = "Clicks: lowers Discord's volume for 2 seconds, then restores it. Open Discord and play any audio (e.g. mic test) first — then click here and listen / watch Discord's volume slider drop and come back.",
-        ["labelDuckLive"]      = "Discord",
-        ["ttLedEmpty"]         = "No app audio sessions visible. Open something that plays sound (Discord, browser, …) to see what process names appear here.",
-        ["ttLedSeen"]          = "Audio sessions currently visible (we duck anything whose name contains 'Discord', 'Vesktop', 'ArmCord', 'WebCord' or 'Dorion'):",
-        ["diagDiscordDev"]     = "Discord plays on:",
-        ["labelDiscordSrc"]    = "Discord plays on (optional — used only to duck Discord when radio is active)",
-        ["discordSrcNone"]     = "(none — use Windows per-app ducker)",
-        ["labelAutoStart"]     = "Start PilotEars with Windows",
-        ["labelAutoEngage"]    = "Start engine automatically when vPilot/xPilot runs",
-        ["labelMinTray"]       = "Minimize to system tray",
-        ["labelStartMin"]      = "Start minimized",
-        ["footerPre"]          = "Developed with ",
-        ["footerPost"]         = " in Gifhorn  ·  Thomas Kant",
-    };
-
-    private static readonly Dictionary<string, string> _de = new()
-    {
-        ["version"]            = "v1.7.0 · VATSIM-Funkpolitur",
-        ["updateReady"]        = "Update bereit — klicken zum Neustart",
-        ["tagline"]            = "Echtzeit-Audio-Polishing für VATSIM-Funk. Gleicht laute und leise Piloten an, verhindert Peaks und duckt Discord automatisch.",
-        ["preset"]             = "Voreinstellung:",
-        ["customPresets"]      = "Eigene:",
-        ["sectionDevices"]     = "AUDIO-GERÄTE",
-        ["sectionNormalizer"]  = "NORMALISIERUNG (AUTO-PEGEL)",
-        ["sectionLimiter"]     = "BRICK-WALL-LIMITER",
-        ["sectionPan"]         = "PANORAMA (L ← MITTE → R)",
-        ["sectionDiscord"]     = "DISCORD AUTO-DUCKING",
-        ["sectionLevels"]      = "LIVE-PEGEL",
-        ["labelSource"]        = "Quelle (ungenutzter Ausgang, auf den vPilot routet)",
-        ["labelOutput"]        = "Ausgabe (dein Headset)",
-        ["labelLatency"]       = "Latenz (ms)",
-        ["labelTarget"]        = "Ziel-Lautstärke (dB)",
-        ["labelCeiling"]       = "Maximalpegel (dB)",
-        ["labelRelease"]       = "Release (ms)",
-        ["labelLookahead"]     = "Look-ahead (ms) — 0 = keine Zusatzlatenz",
-        ["labelDuckAmount"]    = "Duck-Stärke (% Absenkung)",
-        ["labelDuckThreshold"] = "Auslöseschwelle (dB)",
-        ["meterInput"]         = "Eingang",
-        ["meterAgc"]           = "AGC-Gain",
-        ["meterOutput"]        = "Ausgang",
-        ["meterDiscord"]       = "Discord",
-        ["enableDucking"]      = "Ducking aktiv",
-        ["btnStart"]           = "Start",
-        ["btnStop"]            = "Stopp",
-        ["btnBypass"]          = "Bypass",
-        ["btnProcess"]         = "Aktiv",
-        ["panCenter"]          = "M",
-        ["stoppedHint"]        = "Gestoppt. Wähle eine ungenutzte Quelle (ein Ausgang, der nicht mit deinen Lautsprechern verbunden ist).",
-        ["engineLost"]         = "Audiogerät verloren (abgesteckt oder im Ruhezustand?).",
-        ["reconnecting"]       = "Verbinde neu…",
-        ["runCapturing"]       = "Eingang",
-        ["runPlaying"]         = "Ausgabe",
-        ["runLatency"]         = "Latenz",
-        ["pickDevicesMsg"]     = "Bitte zuerst Eingangs- und Ausgangsgerät wählen.",
-        ["audioStartErr"]      = "Audio konnte nicht gestartet werden:",
-        ["btnSavePreset"]      = "Speichern",
-        ["btnDeletePreset"]    = "Löschen",
-        ["btnCancel"]          = "Abbrechen",
-        ["dlgSaveTitle"]       = "Voreinstellung speichern",
-        ["dlgSavePrompt"]      = "Name der Voreinstellung:",
-        ["ttStart"]            = "Audio-Verarbeitung starten",
-        ["ttStop"]             = "Audio-Verarbeitung stoppen",
-        ["ttBypass"]           = "Normalizer + Limiter überspringen, rohes Audio hören (A/B-Vergleich)",
-        ["ttProcess"]          = "Normalizer + Limiter wieder einschalten",
-        ["ttLatency"]          = "Puffergröße. Niedriger = weniger Verzögerung, höher = stabiler. Wirkt nach Stop + Start.",
-        ["ledActive"]          = "duckt",
-        ["ledIdle"]            = "ruhig",
-        ["ledNoDiscord"]       = "Discord nicht gefunden",
-        ["btnTest"]            = "Ducking testen",
-        ["testRunning"]        = "Duckt…",
-        ["testOk"]             = "✓ Gefunden",
-        ["testFailed"]         = "✗ Kein Discord-Audio",
-        ["ttTest"]             = "Klick: senkt Discords Lautstärke für 2 Sekunden, stellt sie dann wieder her. Discord öffnen und irgendein Audio abspielen (z.B. Mikrofontest) — dann hier klicken und hören / Discords Lautstärkeregler beim Runtergehen und Hochkommen beobachten.",
-        ["labelDuckLive"]      = "Discord",
-        ["ttLedEmpty"]         = "Keine App-Audio-Sessions sichtbar. Starte irgendwas mit Sound (Discord, Browser, …) damit Process-Namen hier auftauchen.",
-        ["ttLedSeen"]          = "Aktuell sichtbare Audio-Sessions (wir ducken alles, dessen Name 'Discord', 'Vesktop', 'ArmCord', 'WebCord' oder 'Dorion' enthält):",
-        ["diagDiscordDev"]     = "Discord spielt auf:",
-        ["labelDiscordSrc"]    = "Discord spielt auf (optional — wird beim Funk leiser geregelt)",
-        ["discordSrcNone"]     = "(keine — Windows per-App-Ducker nutzen)",
-        ["labelAutoStart"]     = "PilotEars mit Windows starten",
-        ["labelAutoEngage"]    = "Engine automatisch starten wenn vPilot/xPilot läuft",
-        ["labelMinTray"]       = "Bei Minimieren in den System-Tray",
-        ["labelStartMin"]      = "Minimiert starten",
-        ["footerPre"]          = "Entwickelt mit ",
-        ["footerPost"]         = " aus Gifhorn  ·  Thomas Kant",
-    };
-
-    private static string Truncate(string s, int max) => s.Length <= max ? s : s.Substring(0, max - 1) + "…";
-
-    // ============== Device list live behavior ==============
-    private bool _suppressDeviceSelectionEvent;
-
-    private async void DeviceBox_DropDownOpened(object sender, EventArgs e)
-    {
-        // Refresh device list when user opens the dropdown — picks up newly
-        // plugged-in devices (USB headsets, Bluetooth) without needing restart.
-        // disableWhileLoading=false: don't toggle IsEnabled on an open popup
-        // (WPF would close it the moment the control goes disabled).
-        _suppressDeviceSelectionEvent = true;
-        try { await LoadDevicesAsync(disableWhileLoading: false); }
-        finally { _suppressDeviceSelectionEvent = false; }
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is FrameworkElement fe && fe.Tag is string key && Loc.Has(key))
+            {
+                switch (fe)
+                {
+                    case TextBlock tb: tb.Text = Loc.T(key); break;
+                    case ContentControl cc when cc.Content is null or string: cc.Content = Loc.T(key); break;
+                }
+                if (Loc.Has(key + ".tip")) fe.ToolTip = Loc.T(key + ".tip");
+            }
+            ApplyTexts(child);
+        }
     }
 
-    private void DeviceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loaded || _suppressDeviceSelectionEvent) return;
-        if (!_engine.IsRunning) return;
-        // User picked a different device while running — restart the engine
-        // on the new pair. Brief audio drop is expected, like switching tracks.
-        StopEngine();
-        StartEngine(showErrors: false);
-    }
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
-    private void DiscordSourceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loaded || _suppressDeviceSelectionEvent) return;
-        // Prime the ducker's device id immediately so the live Discord meter
-        // works even before any scan/start — driven straight from user choice.
-        if (DiscordSourceBox.SelectedItem is DeviceItem item)
-            _ducker.LastDiscordDeviceId = string.IsNullOrEmpty(item.Id) ? null : item.Id;
-        // Re-decide per-app vs device-master duck based on new Discord device choice.
-        ApplyAllToDucker();
-        PersistSettings();
-    }
+    // ═══════════════════════════ help / Discord ═══════════════════════════
 
-    private void HelpButton_Click(object sender, RoutedEventArgs e)
-    {
-        var dlg = new HelpDialog(_lang) { Owner = this };
-        dlg.ShowDialog();
-    }
+    private void HelpButton_Click(object sender, RoutedEventArgs e) =>
+        new HelpDialog(_lang) { Owner = this }.ShowDialog();
 
     private async void DiscordAutoBtn_Click(object sender, RoutedEventArgs e)
     {
-        // ScanWithRetryAsync does a FREE scan (ignoreLock) internally, so it
-        // re-detects across all devices regardless of the current lock. Retries
-        // a handful of times — Discord's session can be transiently inactive.
+        // Free scan across all devices with a few retries — Discord's session
+        // can be momentarily inactive.
         DiscordAutoBtn.IsEnabled = false;
-        var originalLabel = DiscordAutoBtn.Content;
         DiscordAutoBtn.Content = "…";
-
         bool found = false;
         try { found = await _ducker.ScanWithRetryAsync(attempts: 4, delayMs: 150); }
         finally
         {
-            DiscordAutoBtn.Content = originalLabel;
+            DiscordAutoBtn.Content = Loc.T("btnFind");
             DiscordAutoBtn.IsEnabled = true;
         }
 
         var detected = _ducker.LastDiscordDeviceNames;
         if (!found || string.IsNullOrEmpty(detected))
         {
-            MessageBox.Show(this,
-                _lang == "DE"
-                    ? "Discord wurde nicht erkannt — bitte erst Discord öffnen und einen Sound abspielen (z.B. Mikrofontest). Falls Discord schon spielt, prüfe ob's wirklich aktuell Audio rausgibt."
-                    : "Discord wasn't detected — open Discord and play any sound first (e.g. mic test). If Discord is already playing, verify it's actually producing audio right now.",
-                "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, Loc.T("notFoundMsg"), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        // Match the detected device to a dropdown item BY ID — the scan set
-        // _ducker.LastDiscordDeviceId, which is exact. Name matching was fragile
-        // (a near-miss left the dropdown and the ducker pointing at different
-        // devices). If the id can't be matched, refresh the device list once
-        // and retry so a freshly-appeared device still resolves.
+        // Match by device id (exact), refresh the list once if needed.
         var detectedId = _ducker.LastDiscordDeviceId;
-        DeviceItem? match = FindDiscordItemById(detectedId);
+        var match = FindDiscordItemById(detectedId);
         if (match is null && !string.IsNullOrEmpty(detectedId))
         {
             await LoadDevicesAsync(disableWhileLoading: false);
             match = FindDiscordItemById(detectedId);
         }
-
-        if (match is not null)
+        if (match is null)
         {
-            _suppressDeviceSelectionEvent = true;
-            DiscordSourceBox.SelectedItem = match;
-            _suppressDeviceSelectionEvent = false;
-            // Keep the ducker id, settings, and duck-mechanic in sync explicitly
-            // (SelectionChanged is suppressed above to avoid a redundant scan).
-            _ducker.LastDiscordDeviceId = match.Id;
-            ApplyAllToDucker();
-            PersistSettings();
-
-            if (OutputDeviceBox.SelectedItem is DeviceItem outItem && outItem.Id == match.Id)
-            {
-                MessageBox.Show(this,
-                    _lang == "DE"
-                        ? "Hinweis: Discord läuft auf demselben Gerät wie deine Ausgabe. Das ist ok — PilotEars senkt dann Discords App-Lautstärke ab (nicht das ganze Gerät)."
-                        : "Note: Discord plays on the same device as your output. That's fine — PilotEars ducks Discord's per-app volume (not the whole device).",
-                    "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
+            MessageBox.Show(this, Loc.F("notInListMsg", detected), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
-        else
-        {
-            // Detected something but no dropdown item matches — tell the user
-            // rather than leaving dropdown and ducker silently inconsistent.
-            MessageBox.Show(this,
-                _lang == "DE"
-                    ? $"Discord wurde erkannt auf: {detected}\n\nDieses Gerät ist aber nicht in der Liste. Bitte manuell im Dropdown wählen."
-                    : $"Discord was detected on: {detected}\n\nThat device isn't in the list though. Please pick it manually in the dropdown.",
-                "PilotEars", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        _suppressDeviceSelectionEvent = true;
+        DiscordSourceBox.SelectedItem = match;
+        _suppressDeviceSelectionEvent = false;
+        _ducker.LastDiscordDeviceId = _ducker.PinnedDeviceId = match.Id;
+        ApplyAllToDucker();
+        PersistSettings();
+        if (OutputDeviceBox.SelectedItem is DeviceItem outItem && outItem.Id == match.Id)
+            MessageBox.Show(this, Loc.T("sameDeviceNote"), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
-    // Find the Discord-source dropdown item whose device id matches.
-    private DeviceItem? FindDiscordItemById(string? id)
-    {
-        if (string.IsNullOrEmpty(id)) return null;
-        if (DiscordSourceBox.ItemsSource is IEnumerable<DeviceItem> items)
-            return items.FirstOrDefault(d =>
-                string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
-        return null;
-    }
+    private DeviceItem? FindDiscordItemById(string? id) =>
+        string.IsNullOrEmpty(id) ? null
+        : (DiscordSourceBox.ItemsSource as IEnumerable<DeviceItem>)?.FirstOrDefault(d =>
+              string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
 
     private async void TestDuckButton_Click(object sender, RoutedEventArgs e)
     {
-        var t = Strings(_lang);
         TestDuckButton.IsEnabled = false;
-        var originalContent = TestDuckButton.Content;
-
-        // Start the 2-second forced duck in the background
         var testTask = _ducker.ForceDuckAsync(2000);
-
-        // Visible countdown while it runs
         for (int s = 2; s > 0; s--)
         {
-            TestDuckButton.Content = $"{t["testRunning"]} {s}";
+            TestDuckButton.Content = Loc.F("testRunning", s);
             await Task.Delay(1000);
         }
-
-        // Wait for the task to fully finish (release tail + restore) and get the count
         int sessions = await testTask;
-
-        // Show outcome briefly
-        if (sessions == 0)
-        {
-            TestDuckButton.Content = t["testFailed"];
-            TestDuckButton.Foreground = new SolidColorBrush(Color.FromRgb(0xf9, 0x73, 0x16));
-        }
-        else
-        {
-            TestDuckButton.Content = $"{t["testOk"]} {sessions}";
-            TestDuckButton.Foreground = new SolidColorBrush(Color.FromRgb(0x4a, 0xde, 0x80));
-        }
+        TestDuckButton.Content = sessions == 0 ? Loc.T("testFailed") : Loc.F("testOk", sessions);
+        TestDuckButton.Foreground = sessions == 0 ? RedBrush : GreenBrush;
         await Task.Delay(2500);
-
-        // Restore button
-        TestDuckButton.Content = originalContent;
-        TestDuckButton.Foreground = (Brush)FindResource("TextPrimary");
+        TestDuckButton.Content = Loc.T("btnTest");
+        TestDuckButton.ClearValue(Button.ForegroundProperty);
         TestDuckButton.IsEnabled = true;
     }
 }

@@ -43,6 +43,14 @@ public sealed class DiscordDucker : IDisposable
     public string LastDiscordDeviceNames { get; private set; } = "";
     public float LastDiscordPeak { get; private set; }
     public string? LastDiscordDeviceId { get; set; }
+
+    /// <summary>
+    /// The device the USER picked for Discord, or null for automatic. Only this
+    /// restricts which sessions are ducked. LastDiscordDeviceId is just what the
+    /// last scan detected (it used to double as the lock, so after the first scan
+    /// Discord sessions on other devices were dropped while still ducked).
+    /// </summary>
+    public string? PinnedDeviceId { get; set; }
     public int LastDiscordSessionCount { get; private set; }
     public bool IsCurrentlyDucking { get; private set; }
     public float CurrentDuckAmount { get; private set; }
@@ -267,7 +275,7 @@ public sealed class DiscordDucker : IDisposable
         string? bestDevId = null, bestDevName = null;
         float bestPeak = 0f;
 
-        var lockedId = LastDiscordDeviceId;
+        var lockedId = PinnedDeviceId;
         bool isLocked = !ignoreLock && !string.IsNullOrEmpty(lockedId);
 
         foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
@@ -309,8 +317,8 @@ public sealed class DiscordDucker : IDisposable
                     finally { if (!keep) try { s?.Dispose(); } catch { } }
                 }
 
-                if (!string.IsNullOrEmpty(LastDiscordDeviceId) &&
-                    string.Equals(devId, LastDiscordDeviceId, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(PinnedDeviceId) &&
+                    string.Equals(devId, PinnedDeviceId, StringComparison.OrdinalIgnoreCase))
                 {
                     try { _lockedDevice?.Dispose(); } catch { }
                     _lockedDevice = device;
@@ -321,7 +329,14 @@ public sealed class DiscordDucker : IDisposable
             finally { if (!keepDevice) try { device.Dispose(); } catch { } }
         }
 
-        foreach (var old in _cache) try { old.Control.Dispose(); } catch { }
+        // A session that leaves the list (other device pinned, app closed) gets
+        // its original volume back first — it must never stay ducked.
+        var freshKeys = new HashSet<string>(fresh.Select(f => f.Key));
+        foreach (var old in _cache)
+        {
+            if (!freshKeys.Contains(old.Key)) RestoreSession(old);
+            try { old.Control.Dispose(); } catch { }
+        }
         _cache.Clear();
         _cache.AddRange(fresh);
 
@@ -417,6 +432,19 @@ public sealed class DiscordDucker : IDisposable
     }
 
     // ── restore ─────────────────────────────────────────────────────────
+
+    private void RestoreSession(CachedSession cs)
+    {
+        try
+        {
+            var sav = cs.Control.SimpleAudioVolume;
+            if (_testMuted.Remove(cs.Key) && sav.Mute) sav.Mute = false;
+            if (_sessionVolumes.TryGetOriginal(cs.Key, out var orig) && MathF.Abs(sav.Volume - orig) > 0.0001f)
+                sav.Volume = orig;
+        }
+        catch { /* session already gone */ }
+        _sessionVolumes.Forget(cs.Key);
+    }
 
     private void RestoreAll()
     {

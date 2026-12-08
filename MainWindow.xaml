@@ -1,942 +1,330 @@
 <Window x:Class="PilotEars.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="PilotEars" Width="940" MinHeight="460"
+        xmlns:ui="clr-namespace:PilotEars.Ui"
+        Title="PilotEars" Width="900"
         SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanMinimize"
-        Background="#14161a"
-        FontFamily="Segoe UI"
-        TextOptions.TextFormattingMode="Display"
-        TextOptions.TextRenderingMode="ClearType">
+        Background="{StaticResource WindowBg}"
+        Foreground="{StaticResource TextPrimary}"
+        FontFamily="Segoe UI" FontSize="12.5"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
 
     <Window.Resources>
-
-        <!-- ============ COLORS ============ -->
-        <SolidColorBrush x:Key="TextPrimary" Color="#ebebf0"/>
-        <SolidColorBrush x:Key="TextSecondary" Color="#8b8d97"/>
-        <SolidColorBrush x:Key="TextTertiary" Color="#5a5d68"/>
-        <SolidColorBrush x:Key="CardBg" Color="#1f2229"/>
-        <SolidColorBrush x:Key="CardBgHover" Color="#252830"/>
-        <SolidColorBrush x:Key="CardBorder" Color="#2d3138"/>
-        <SolidColorBrush x:Key="TrackBg" Color="#2d3138"/>
-        <SolidColorBrush x:Key="AccentBlue" Color="#4a9eff"/>
-        <SolidColorBrush x:Key="AccentBlueDim" Color="#3e8bdf"/>
-        <SolidColorBrush x:Key="AccentGreen" Color="#4ade80"/>
-        <SolidColorBrush x:Key="AccentOrange" Color="#f59e0b"/>
-        <SolidColorBrush x:Key="AccentRed" Color="#f97316"/>
-        <SolidColorBrush x:Key="ButtonGhost" Color="#2a2d35"/>
-
-        <!-- ============ LOGO: Pilot Aviation Headset ============ -->
-        <DrawingImage x:Key="AppLogo">
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <!-- 1. Background: deep blue → cyan gradient, rounded square -->
-                    <GeometryDrawing>
-                        <GeometryDrawing.Brush>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#60a5fa" Offset="0"/>
-                                <GradientStop Color="#2563eb" Offset="0.5"/>
-                                <GradientStop Color="#1e3a8a" Offset="1"/>
-                            </LinearGradientBrush>
-                        </GeometryDrawing.Brush>
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,64,64" RadiusX="14" RadiusY="14"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 2. Glossy top highlight (radial soft white) -->
-                    <GeometryDrawing>
-                        <GeometryDrawing.Brush>
-                            <RadialGradientBrush GradientOrigin="0.3,0.15" Center="0.3,0.15" RadiusX="0.7" RadiusY="0.55">
-                                <GradientStop Color="#45ffffff" Offset="0"/>
-                                <GradientStop Color="#00ffffff" Offset="1"/>
-                            </RadialGradientBrush>
-                        </GeometryDrawing.Brush>
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="0,0,64,64" RadiusX="14" RadiusY="14"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 3. Inner border highlight (1px lighter ring inside) -->
-                    <GeometryDrawing>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="#30ffffff" Thickness="1"/>
-                        </GeometryDrawing.Pen>
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="1.5,1.5,61,61" RadiusX="13" RadiusY="13"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 4. Headphone band (the curve over the top) -->
-                    <GeometryDrawing>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="White" Thickness="3.5" StartLineCap="Round" EndLineCap="Round"/>
-                        </GeometryDrawing.Pen>
-                        <GeometryDrawing.Geometry>
-                            <PathGeometry>
-                                <PathFigure StartPoint="15,30">
-                                    <BezierSegment Point1="15,12" Point2="49,12" Point3="49,30"/>
-                                </PathFigure>
-                            </PathGeometry>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 5. Left ear cup (filled white rounded rect) -->
-                    <GeometryDrawing Brush="White">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="8,28,13,18" RadiusX="4.5" RadiusY="4.5"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 6. Right ear cup -->
-                    <GeometryDrawing Brush="White">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="43,28,13,18" RadiusX="4.5" RadiusY="4.5"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 7. Left speaker grill (3 thin dark lines) -->
-                    <GeometryDrawing Brush="#1e3a8a">
-                        <GeometryDrawing.Geometry>
-                            <GeometryGroup>
-                                <RectangleGeometry Rect="11,32,7,1.2" RadiusX="0.6" RadiusY="0.6"/>
-                                <RectangleGeometry Rect="11,36,7,1.2" RadiusX="0.6" RadiusY="0.6"/>
-                                <RectangleGeometry Rect="11,40,7,1.2" RadiusX="0.6" RadiusY="0.6"/>
-                            </GeometryGroup>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 8. Right speaker grill -->
-                    <GeometryDrawing Brush="#1e3a8a">
-                        <GeometryDrawing.Geometry>
-                            <GeometryGroup>
-                                <RectangleGeometry Rect="46,32,7,1.2" RadiusX="0.6" RadiusY="0.6"/>
-                                <RectangleGeometry Rect="46,36,7,1.2" RadiusX="0.6" RadiusY="0.6"/>
-                                <RectangleGeometry Rect="46,40,7,1.2" RadiusX="0.6" RadiusY="0.6"/>
-                            </GeometryGroup>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 9. Microphone boom (curves down-right from left ear cup) -->
-                    <GeometryDrawing>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="White" Thickness="2.6" StartLineCap="Round" EndLineCap="Round"/>
-                        </GeometryDrawing.Pen>
-                        <GeometryDrawing.Geometry>
-                            <PathGeometry>
-                                <PathFigure StartPoint="14,46">
-                                    <BezierSegment Point1="14,53" Point2="17,57" Point3="24,57"/>
-                                </PathFigure>
-                            </PathGeometry>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 10. Mic capsule (small filled pill at end of boom) -->
-                    <GeometryDrawing Brush="White">
-                        <GeometryDrawing.Geometry>
-                            <RectangleGeometry Rect="24,54.5,7,5" RadiusX="2.5" RadiusY="2.5"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-
-                    <!-- 11. Sound waves emanating right from mic (cyan accent dots) -->
-                    <GeometryDrawing Brush="#7dd3fc">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="36,57" RadiusX="1.6" RadiusY="1.6"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#bae6fd">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="42,57" RadiusX="1.3" RadiusY="1.3"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                    <GeometryDrawing Brush="#e0f2fe">
-                        <GeometryDrawing.Geometry>
-                            <EllipseGeometry Center="48,57" RadiusX="1" RadiusY="1"/>
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-
-        <!-- ============ TEXTBLOCK BASE ============ -->
-        <Style TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Margin" Value="0,3,0,3"/>
+        <!-- small numbered badge for the setup steps -->
+        <Style x:Key="StepBadge" TargetType="Border">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Background" Value="#16384d"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="0,1,10,0"/>
         </Style>
-
-        <Style x:Key="Label" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Margin" Value="0,2,0,4"/>
-            <!-- Wrap so long DE labels ("Quelle (ungenutzter Ausgang…)", "Discord
-                 spielt auf (optional — wird beim Funk leiser geregelt)" etc.)
-                 don't get truncated in the narrower 3-column layout. -->
-            <Setter Property="TextWrapping" Value="Wrap"/>
-        </Style>
-
-        <Style x:Key="Value" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontFamily" Value="Consolas, Segoe UI"/>
-            <Setter Property="HorizontalAlignment" Value="Right"/>
+        <Style x:Key="StepNumber" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-
-        <Style x:Key="SectionTitle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="FontSize" Value="10.5"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
-            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
-        </Style>
-
-        <!-- ============ CARD (replaces GroupBox) ============ -->
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource CardBg}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource CardBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="12"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
-        </Style>
-
-        <!-- ============ MODERN SLIDER ============ -->
-        <Style x:Key="ModernSlider" TargetType="Slider">
-            <Setter Property="Background" Value="{StaticResource TrackBg}"/>
-            <Setter Property="Foreground" Value="{StaticResource AccentBlue}"/>
-            <Setter Property="Height" Value="22"/>
-            <Setter Property="Focusable" Value="False"/>
-            <Setter Property="IsMoveToPointEnabled" Value="True"/>
-            <Setter Property="SmallChange" Value="1"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Slider">
-                        <Grid VerticalAlignment="Center">
-                            <Border Height="4" CornerRadius="2" Background="{TemplateBinding Background}"/>
-                            <Track x:Name="PART_Track" Height="22">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate>
-                                                <Grid Background="Transparent">
-                                                    <Border Height="4" CornerRadius="2"
-                                                            Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                            VerticalAlignment="Center"/>
-                                                </Grid>
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb Width="16" Height="16">
-                                        <Thumb.Template>
-                                            <ControlTemplate>
-                                                <Grid>
-                                                    <Ellipse Width="16" Height="16"
-                                                             Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"/>
-                                                    <Ellipse Width="6" Height="6" Fill="White"/>
-                                                </Grid>
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate>
-                                                <Border Background="Transparent"/>
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Apply ModernSlider to all Sliders -->
-        <Style TargetType="Slider" BasedOn="{StaticResource ModernSlider}"/>
-
-        <!-- ============ BUTTONS ============ -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="{StaticResource AccentBlue}"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Padding" Value="18,9"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Margin" Value="0,0,0,0"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" Background="{TemplateBinding Background}"
-                                CornerRadius="7" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              TextBlock.Foreground="{TemplateBinding Foreground}"
-                                              TextBlock.FontWeight="{TemplateBinding FontWeight}"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#5fb0ff"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource AccentBlueDim}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="{StaticResource ButtonGhost}"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="FontWeight" Value="Normal"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" Background="{TemplateBinding Background}"
-                                BorderBrush="#3a3d45" BorderThickness="1"
-                                CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              TextBlock.Foreground="{TemplateBinding Foreground}"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#34373f"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#22252c"/>
-                            </Trigger>
-                            <!-- Without this, WPF's default disabled visuals kick in and
-                                 paint the button white-ish, which clashes with the dark theme. -->
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="border" Property="Background" Value="#1c1f25"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="#2a2d35"/>
-                                <Setter Property="Foreground" Value="#5a5d68"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="PresetButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
-        </Style>
-
-        <Style x:Key="PresetButtonActive" TargetType="Button" BasedOn="{StaticResource PresetButton}">
-            <Setter Property="Background" Value="{StaticResource AccentBlue}"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="b" Background="{TemplateBinding Background}"
-                                BorderBrush="{StaticResource AccentBlue}" BorderThickness="1"
-                                CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              TextBlock.Foreground="{TemplateBinding Foreground}"
-                                              TextBlock.FontWeight="{TemplateBinding FontWeight}"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="LangButton" TargetType="ToggleButton">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="Padding" Value="8,4"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="border" Background="{TemplateBinding Background}"
-                                CornerRadius="4" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              TextBlock.Foreground="{TemplateBinding Foreground}"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#2d3138"/>
-                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ============ CHECKBOX ============ -->
-        <Style TargetType="CheckBox">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Margin" Value="0,4,0,6"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-
-        <!-- ============ MODERN DARK COMBOBOX ============ -->
-        <Style x:Key="ComboBoxItemDark" TargetType="ComboBoxItem">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Padding" Value="10,6"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBoxItem">
-                        <Border x:Name="b" Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter TextBlock.Foreground="{TemplateBinding Foreground}"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="b" Property="Background" Value="#34373f"/>
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="b" Property="Background" Value="{StaticResource AccentBlue}"/>
-                                <Setter Property="Foreground" Value="White"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style TargetType="ComboBox">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Background" Value="#2a2d35"/>
-            <Setter Property="BorderBrush" Value="#3a3d45"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="10,7"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Height" Value="34"/>
-            <Setter Property="MaxDropDownHeight" Value="280"/>
-            <Setter Property="ItemContainerStyle" Value="{StaticResource ComboBoxItemDark}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Grid>
-                            <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
-                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="bd"
-                                                Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                CornerRadius="6">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="26"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Path Grid.Column="1" Fill="{StaticResource TextSecondary}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                      Data="M 0,0 L 8,0 L 4,4 Z"/>
-                                            </Grid>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="bd" Property="Background" Value="#34373f"/>
-                                                <Setter TargetName="bd" Property="BorderBrush" Value="#4a4d55"/>
-                                            </Trigger>
-                                            <Trigger Property="IsChecked" Value="True">
-                                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource AccentBlue}"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
-                                              Content="{TemplateBinding SelectionBoxItem}"
-                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                              Margin="{TemplateBinding Padding}"
-                                              VerticalAlignment="Center" HorizontalAlignment="Left"
-                                              TextBlock.Foreground="{TemplateBinding Foreground}"/>
-                            <Popup x:Name="Popup" Placement="Bottom" AllowsTransparency="True"
-                                   Focusable="False" PopupAnimation="Slide"
-                                   IsOpen="{TemplateBinding IsDropDownOpen}">
-                                <Grid SnapsToDevicePixels="True"
-                                      MinWidth="{TemplateBinding ActualWidth}"
-                                      MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                                      Margin="0,4,0,0">
-                                    <Border Background="#252830" BorderBrush="#3a3d45" BorderThickness="1" CornerRadius="6"/>
-                                    <ScrollViewer Margin="4">
-                                        <VirtualizingStackPanel IsItemsHost="True"
-                                                                KeyboardNavigation.DirectionalNavigation="Contained"/>
-                                    </ScrollViewer>
-                                </Grid>
-                            </Popup>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ============ PROGRESS BAR (meters) ============ -->
-        <Style TargetType="ProgressBar">
-            <Setter Property="Height" Value="10"/>
-            <Setter Property="Background" Value="{StaticResource TrackBg}"/>
-            <Setter Property="Foreground" Value="{StaticResource AccentBlue}"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ProgressBar">
-                        <Grid>
-                            <Border Background="{TemplateBinding Background}" CornerRadius="5"/>
-                            <Border x:Name="PART_Track"/>
-                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left"
-                                    Background="{TemplateBinding Foreground}" CornerRadius="5"/>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
     </Window.Resources>
 
-    <!-- ================== MAIN LAYOUT (two-column body) ================== -->
-    <Grid Margin="16,14,16,14">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+    <Grid Margin="20,16,20,14">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>  <!-- header -->
-            <RowDefinition Height="Auto"/>  <!-- tagline -->
-            <RowDefinition Height="Auto"/>  <!-- presets -->
-            <RowDefinition Height="Auto"/>  <!-- two-col body -->
-            <RowDefinition Height="Auto"/>  <!-- route info -->
-            <RowDefinition Height="Auto"/>  <!-- buttons -->
-            <RowDefinition Height="Auto"/>  <!-- footer credit -->
+            <RowDefinition Height="Auto"/>   <!-- header -->
+            <RowDefinition Height="Auto"/>   <!-- hero -->
+            <RowDefinition Height="Auto"/>   <!-- modes -->
+            <RowDefinition Height="Auto"/>   <!-- sound + discord -->
+            <RowDefinition Height="Auto"/>   <!-- devices -->
+            <RowDefinition Height="Auto"/>   <!-- fine-tuning -->
+            <RowDefinition Height="Auto"/>   <!-- footer -->
         </Grid.RowDefinitions>
 
-        <!-- ======== Header: Logo + Title + Lang toggle ======== -->
-        <Grid Grid.Row="0" Margin="0,0,0,4">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Image Grid.Column="0" Source="{StaticResource AppLogo}" Width="40" Height="40"
-                   VerticalAlignment="Center" Margin="0,0,12,0"/>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                <TextBlock Text="PilotEars" FontSize="22" FontWeight="Bold"
-                           Foreground="{StaticResource TextPrimary}" Margin="0"/>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock x:Name="VersionLabel" Text="v1.7.0 · VATSIM voice polish"
-                               Foreground="{StaticResource TextTertiary}" FontSize="11" Margin="0"
-                               VerticalAlignment="Center"/>
-                    <Button x:Name="UpdateBanner" Click="UpdateBanner_Click"
-                            Visibility="Collapsed" Margin="10,0,0,0" Cursor="Hand"
-                            Padding="8,2,8,2" FontSize="10" FontWeight="SemiBold"
-                            Background="{StaticResource AccentBlue}" Foreground="White"
-                            BorderThickness="0"
-                            Content="Update ready — click to restart">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="b" Background="{TemplateBinding Background}"
-                                        CornerRadius="8" Padding="{TemplateBinding Padding}">
-                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                      TextBlock.Foreground="{TemplateBinding Foreground}"
-                                                      TextBlock.FontWeight="{TemplateBinding FontWeight}"
-                                                      TextBlock.FontSize="{TemplateBinding FontSize}"/>
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="b" Property="Background" Value="#5b9eff"/>
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
+        <!-- ================= HEADER ================= -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="True">
+            <Image DockPanel.Dock="Left" Source="{StaticResource AppLogo}" Width="38" Height="38" Margin="0,0,12,0"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="UpdateBanner" Visibility="Collapsed" Click="UpdateBanner_Click" Margin="0,0,10,0"
+                        Style="{StaticResource GhostButton}" Background="#14532d" BorderBrush="#22c55e" Tag="updateReady"/>
+                <Border x:Name="StatusPill" CornerRadius="13" Padding="11,5" Background="#1d222c" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource TextTertiary}" Margin="0,0,7,0"/>
+                        <TextBlock x:Name="StatusText" FontSize="12" FontWeight="SemiBold" Text="Off"/>
+                    </StackPanel>
+                </Border>
+                <Border Background="#171b23" CornerRadius="8" Padding="2" Margin="0,0,6,0">
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="LangDeButton" Content="DE" Style="{StaticResource LangButton}" Click="LangButton_Click"/>
+                        <ToggleButton x:Name="LangEnButton" Content="EN" Style="{StaticResource LangButton}" Click="LangButton_Click"/>
+                    </StackPanel>
+                </Border>
+                <Button Style="{StaticResource LinkButton}" Click="HelpButton_Click" Tag="help" FontSize="12.5"/>
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="PilotEars" FontSize="21" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource Hint}" FontSize="11.5" Tag="tagline" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- ================= HERO: power + live scope ================= -->
+        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="170"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Grid Width="150" Height="150">
+                        <!-- halo that breathes with the radio while running -->
+                        <Ellipse x:Name="PowerHalo" Width="150" Height="150" Opacity="0">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop x:Name="HaloInner" Color="#5534d399" Offset="0.62"/>
+                                    <GradientStop Color="#0034d399" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse x:Name="PowerRing" Width="126" Height="126" StrokeThickness="4"
+                                 Stroke="#303846"/>
+                        <Button x:Name="StartStopButton" Style="{StaticResource PowerButton}" Click="StartStopButton_Click">
+                            <StackPanel>
+                                <Path x:Name="PowerIcon" Width="30" Height="32" Stretch="Uniform" HorizontalAlignment="Center"
+                                      Stroke="{StaticResource TextSecondary}" StrokeThickness="2.6"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Data="M 7,4 A 10,10 0 1 0 17,4 M 12,0 L 12,9"/>
+                                <TextBlock x:Name="PowerText" HorizontalAlignment="Center" Margin="0,6,0,0"
+                                           FontSize="13" FontWeight="Bold" Text="START"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="PowerHint" Style="{StaticResource Hint}" HorizontalAlignment="Center"
+                               TextAlignment="Center" Margin="0,4,0,0" FontSize="11.5"/>
                 </StackPanel>
-            </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="HelpButton" Click="HelpButton_Click" Margin="0,0,6,0"
-                        Background="Transparent" BorderThickness="0" Cursor="Hand"
-                        Foreground="{StaticResource TextSecondary}" FontSize="14" FontWeight="Bold"
-                        Width="26" Height="26" Padding="0"
-                        ToolTip="Help / About">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="13">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  TextBlock.Foreground="{TemplateBinding Foreground}"
-                                                  TextBlock.FontWeight="{TemplateBinding FontWeight}"
-                                                  TextBlock.FontSize="{TemplateBinding FontSize}"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="b" Property="Background" Value="#2d3138"/>
-                                    <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Button.Template>
-                    <TextBlock Text="?" Margin="0,-2,0,0"/>
-                </Button>
-                <ToggleButton x:Name="LangDeButton" Style="{StaticResource LangButton}"
-                              Content="DE" Click="LangButton_Click"/>
-                <ToggleButton x:Name="LangEnButton" Style="{StaticResource LangButton}"
-                              Content="EN" Click="LangButton_Click" IsChecked="True"/>
-            </StackPanel>
-        </Grid>
 
-        <!-- ======== Tagline ======== -->
-        <TextBlock Grid.Row="1" x:Name="TaglineLabel"
-                   Foreground="{StaticResource TextSecondary}" FontSize="12" TextWrapping="Wrap"
-                   Margin="0,4,0,14"
-                   Text="Real-time audio polishing for VATSIM radio. Evens out quiet and loud pilots, prevents peaks, and ducks Discord automatically."/>
-
-        <!-- ======== Presets (two rows: builtin + custom) ======== -->
-        <StackPanel Grid.Row="2" Margin="0,0,0,14">
-            <!-- Row 1: built-in presets -->
-            <DockPanel>
-                <TextBlock x:Name="PresetLabel" Text="Preset:" Foreground="{StaticResource TextSecondary}"
-                           VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"
-                           Width="90" DockPanel.Dock="Left"/>
-                <StackPanel Orientation="Horizontal">
-                    <Button x:Name="PresetBtnVatsim" Style="{StaticResource PresetButton}" Content="VATSIM" Click="Preset_VATSIM"/>
-                    <Button x:Name="PresetBtnLive" Style="{StaticResource PresetButton}" Content="Live" Click="Preset_Live"/>
-                    <Button x:Name="PresetBtnAggressive" Style="{StaticResource PresetButton}" Content="Aggressive" Click="Preset_Aggressive"/>
-                    <Button x:Name="PresetBtnMinimal" Style="{StaticResource PresetButton}" Content="Minimal" Click="Preset_Minimal"/>
-                </StackPanel>
-            </DockPanel>
-
-            <!-- Row 2: custom presets (always visible — invites saving) -->
-            <DockPanel Margin="0,8,0,0">
-                <TextBlock x:Name="CustomPresetLabel" Text="My presets:" Foreground="{StaticResource TextSecondary}"
-                           VerticalAlignment="Center" Margin="0,0,10,0" FontSize="12"
-                           Width="90" DockPanel.Dock="Left"/>
-                <WrapPanel x:Name="PresetsPanel" Orientation="Horizontal"/>
-            </DockPanel>
-        </StackPanel>
-
-        <!-- ======== Three-column body ======== -->
-        <Grid Grid.Row="3">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- COL 1: devices + normalizer -->
-            <StackPanel Grid.Column="0">
-
-        <!-- ======== Devices ======== -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <TextBlock x:Name="SectionDevices" Style="{StaticResource SectionTitle}" Text="AUDIO DEVICES"/>
-                <TextBlock x:Name="LabelSource" Style="{StaticResource Label}" Text="Source (unused output device vPilot routes to)"/>
-                <ComboBox x:Name="InputDeviceBox"
-                          DropDownOpened="DeviceBox_DropDownOpened"
-                          SelectionChanged="DeviceBox_SelectionChanged">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding FriendlyName}"/>
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-                <TextBlock x:Name="LabelOutput" Style="{StaticResource Label}" Text="Output (your headset)"/>
-                <ComboBox x:Name="OutputDeviceBox"
-                          DropDownOpened="DeviceBox_DropDownOpened"
-                          SelectionChanged="DeviceBox_SelectionChanged">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding FriendlyName}"/>
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-                <TextBlock x:Name="LabelDiscordSrc" Style="{StaticResource Label}"
-                           Text="Discord plays on (optional — used only to duck Discord when radio is active)"/>
-                <DockPanel>
-                    <Button x:Name="DiscordAutoBtn" DockPanel.Dock="Right" Content="Auto"
-                            Style="{StaticResource GhostButton}"
-                            Click="DiscordAutoBtn_Click" Margin="6,0,0,8"
-                            Padding="10,0" FontSize="11" MinWidth="56"
-                            ToolTip="Pick the device currently detected as Discord's output"/>
-                    <ComboBox x:Name="DiscordSourceBox"
-                              DropDownOpened="DeviceBox_DropDownOpened"
-                              SelectionChanged="DiscordSourceBox_SelectionChanged">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding FriendlyName}"/>
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
-                </DockPanel>
-                <Grid Margin="0,6,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelLatency" Style="{StaticResource Label}" Text="Latency (ms)"/>
-                        <Slider x:Name="LatencySlider" Minimum="5" Maximum="200" Value="30"
-                                ValueChanged="LatencySlider_ValueChanged"/>
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="LatencyLabel" Style="{StaticResource Value}" Text="30"/>
-                </Grid>
-
-                <CheckBox x:Name="AutoStartWithWindowsBox" Margin="0,12,0,0" FontSize="12"
-                          Checked="AutoStartWithWindows_Changed" Unchecked="AutoStartWithWindows_Changed">
-                    <TextBlock x:Name="LabelAutoStart" Text="Start PilotEars with Windows" TextWrapping="Wrap"/>
-                </CheckBox>
-                <CheckBox x:Name="AutoEngageOnVPilotBox" Margin="0,4,0,0" FontSize="12"
-                          Checked="AutoEngageOnVPilot_Changed" Unchecked="AutoEngageOnVPilot_Changed">
-                    <TextBlock x:Name="LabelAutoEngage" Text="Start engine when vPilot/xPilot runs" TextWrapping="Wrap"/>
-                </CheckBox>
-                <CheckBox x:Name="MinimizeToTrayBox" Margin="0,4,0,0" FontSize="12"
-                          Checked="MinimizeToTray_Changed" Unchecked="MinimizeToTray_Changed">
-                    <TextBlock x:Name="LabelMinTray" Text="Minimize to system tray" TextWrapping="Wrap"/>
-                </CheckBox>
-                <CheckBox x:Name="StartMinimizedBox" Margin="0,4,0,0" FontSize="12"
-                          Checked="StartMinimized_Changed" Unchecked="StartMinimized_Changed">
-                    <TextBlock x:Name="LabelStartMin" Text="Start minimized" TextWrapping="Wrap"/>
-                </CheckBox>
-            </StackPanel>
-        </Border>
-
-        <!-- ======== Normalizer ======== -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <TextBlock x:Name="SectionNormalizer" Style="{StaticResource SectionTitle}" Text="NORMALIZER (AUTO LEVEL)"/>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelTarget" Style="{StaticResource Label}" Text="Target loudness (dB)"/>
-                        <Slider x:Name="TargetSlider" Minimum="-30" Maximum="-6" Value="-18"
-                                ValueChanged="TargetSlider_ValueChanged"/>
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="TargetLabel" Style="{StaticResource Value}" Text="-18"/>
-                </Grid>
-            </StackPanel>
-        </Border>
-
-            </StackPanel><!-- /COL 1 -->
-
-            <!-- COL 2: limiter + pan + live levels -->
-            <StackPanel Grid.Column="2">
-
-        <!-- ======== Limiter ======== -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <TextBlock x:Name="SectionLimiter" Style="{StaticResource SectionTitle}" Text="BRICK-WALL LIMITER"/>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelCeiling" Style="{StaticResource Label}" Text="Ceiling (dB)"/>
-                        <Slider x:Name="CeilingSlider" Minimum="-24" Maximum="0" Value="-1"
-                                ValueChanged="CeilingSlider_ValueChanged"/>
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="CeilingLabel" Style="{StaticResource Value}" Text="-1"/>
-                </Grid>
-                <Grid Margin="0,6,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelRelease" Style="{StaticResource Label}" Text="Release (ms)"/>
-                        <Slider x:Name="ReleaseSlider" Minimum="5" Maximum="500" Value="50"
-                                ValueChanged="ReleaseSlider_ValueChanged"/>
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="ReleaseLabel" Style="{StaticResource Value}" Text="50"/>
-                </Grid>
-                <Grid Margin="0,6,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelLookahead" Style="{StaticResource Label}" Text="Look-ahead (ms) — 0 = zero added latency"/>
-                        <Slider x:Name="LookaheadSlider" Minimum="0" Maximum="200" Value="5" TickFrequency="5"
-                                IsSnapToTickEnabled="True" ValueChanged="LookaheadSlider_ValueChanged"/>
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="LookaheadLabel" Style="{StaticResource Value}" Text="5"/>
-                </Grid>
-            </StackPanel>
-        </Border>
-
-        <!-- ======== Pan ======== -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <TextBlock x:Name="SectionPan" Style="{StaticResource SectionTitle}" Text="PAN (L ← CENTER → R)"/>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <Slider Grid.Column="0" x:Name="PanSlider" Minimum="-1" Maximum="1" Value="0"
-                            ValueChanged="PanSlider_ValueChanged"/>
-                    <TextBlock Grid.Column="1" x:Name="PanLabel" Style="{StaticResource Value}" Text="C"/>
-                </Grid>
-            </StackPanel>
-        </Border>
-
-        <!-- ======== Live Meters (signal chain ends here) ======== -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <TextBlock x:Name="SectionLevels" Style="{StaticResource SectionTitle}" Text="LIVE LEVELS"/>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="80"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
+                <Grid Grid.Column="1" Margin="12,0,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Grid.Column="0" x:Name="LabelMeterInput" Text="Input" Style="{StaticResource Label}"/>
-                    <ProgressBar Grid.Row="0" Grid.Column="1" x:Name="InputMeter" Minimum="0" Maximum="100" Margin="0,5,0,5"/>
-                    <TextBlock Grid.Row="0" Grid.Column="2" x:Name="InputMeterLabel" Style="{StaticResource Value}" Text="-∞"/>
-
-                    <TextBlock Grid.Row="1" Grid.Column="0" x:Name="LabelMeterAgc" Text="AGC gain" Style="{StaticResource Label}"/>
-                    <ProgressBar Grid.Row="1" Grid.Column="1" x:Name="AgcMeter" Minimum="0" Maximum="100" Foreground="{StaticResource AccentGreen}" Margin="0,5,0,5"/>
-                    <TextBlock Grid.Row="1" Grid.Column="2" x:Name="AgcMeterLabel" Style="{StaticResource Value}" Text="0"/>
-
-                    <TextBlock Grid.Row="2" Grid.Column="0" x:Name="LabelMeterOutput" Text="Output" Style="{StaticResource Label}"/>
-                    <ProgressBar Grid.Row="2" Grid.Column="1" x:Name="OutputMeter" Minimum="0" Maximum="100" Foreground="{StaticResource AccentOrange}" Margin="0,5,0,5"/>
-                    <TextBlock Grid.Row="2" Grid.Column="2" x:Name="OutputMeterLabel" Style="{StaticResource Value}" Text="-∞"/>
-
-                    <TextBlock Grid.Row="3" Grid.Column="0" x:Name="LabelMeterDiscord" Text="Discord" Style="{StaticResource Label}"/>
-                    <ProgressBar Grid.Row="3" Grid.Column="1" x:Name="DiscordPeakMeter" Minimum="0" Maximum="100" Foreground="#a78bfa" Margin="0,5,0,5"/>
-                    <TextBlock Grid.Row="3" Grid.Column="2" x:Name="DiscordPeakLabel" Style="{StaticResource Value}" Text="-∞"/>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="8" Height="8" Fill="{StaticResource InputTrace}" Margin="0,0,5,0"/>
+                            <TextBlock Style="{StaticResource Label}" Tag="legendIn" Margin="0,0,14,0"/>
+                            <Ellipse Width="8" Height="8" Fill="{StaticResource Accent}" Margin="0,0,5,0"/>
+                            <TextBlock Style="{StaticResource Label}" Tag="legendOut"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Tag="liveTitle"/>
+                    </DockPanel>
+                    <ui:ScopeView x:Name="Scope" Grid.Row="1" Height="138"/>
+                    <DockPanel Grid.Row="2" Margin="0,10,0,0">
+                        <Button x:Name="CompareButton" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Tag="compare"
+                                IsEnabled="False" Padding="12,6"
+                                PreviewMouseLeftButtonDown="CompareButton_Down" PreviewMouseLeftButtonUp="CompareButton_Up"
+                                MouseLeave="CompareButton_Up" LostMouseCapture="CompareButton_Up"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="InLevelText" Style="{StaticResource Value}" Foreground="{StaticResource TextSecondary}" Text="—"/>
+                            <TextBlock Text="  →  " Foreground="{StaticResource TextTertiary}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="OutLevelText" Style="{StaticResource Value}" Foreground="{StaticResource Accent}" Text="—"/>
+                            <TextBlock Style="{StaticResource Label}" Tag="gain" Margin="22,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="GainText" Style="{StaticResource Value}" Text="—"/>
+                        </StackPanel>
+                    </DockPanel>
                 </Grid>
-            </StackPanel>
+            </Grid>
         </Border>
 
-            </StackPanel><!-- /COL 2 -->
+        <!-- ================= MODES ================= -->
+        <StackPanel Grid.Row="2" Margin="0,0,0,14">
+            <TextBlock Style="{StaticResource SectionTitle}" Tag="modeTitle" Margin="2,0,0,8"/>
+            <UniformGrid x:Name="ModeGrid" Columns="4" Rows="1"/>
+            <WrapPanel x:Name="CustomPresetsPanel" Margin="0,10,0,0"/>
+        </StackPanel>
 
-            <!-- COL 3: Discord -->
-            <StackPanel Grid.Column="4">
+        <!-- ================= SOUND + DISCORD ================= -->
+        <Grid Grid.Row="3" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-        <!-- ======== Discord (more spacious) ======== -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" x:Name="SectionDiscord" Style="{StaticResource SectionTitle}" Text="DISCORD AUTO-DUCKING"/>
-                    <!-- live indicator: dot turns orange when ducking is active -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
-                        <Ellipse x:Name="DuckingLed" Width="9" Height="9" Fill="#3a3d45" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="DuckingLedLabel" Text="idle" Foreground="{StaticResource TextTertiary}"
-                                   FontSize="10.5" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            <Border Grid.Column="0" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource CardTitle}" Tag="soundTitle" Margin="0,0,0,12"/>
+
+                    <DockPanel>
+                        <TextBlock x:Name="TargetLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/>
+                        <TextBlock Style="{StaticResource Label}" Tag="target"/>
+                    </DockPanel>
+                    <Slider x:Name="TargetSlider" Minimum="-30" Maximum="-6" Value="-18" SmallChange="1" LargeChange="2"
+                            ValueChanged="TargetSlider_ValueChanged" Tag="target"/>
+                    <DockPanel Margin="0,0,0,12">
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Tag="louder"/>
+                        <TextBlock Style="{StaticResource Hint}" Tag="quieter"/>
+                    </DockPanel>
+
+                    <DockPanel>
+                        <TextBlock x:Name="PanLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/>
+                        <TextBlock Style="{StaticResource Label}" Tag="pan"/>
+                    </DockPanel>
+                    <Slider x:Name="PanSlider" Minimum="-1" Maximum="1" Value="0" SmallChange="0.1" LargeChange="0.25"
+                            ValueChanged="PanSlider_ValueChanged" Tag="pan"/>
+                    <Grid>
+                        <TextBlock Style="{StaticResource Hint}" Tag="left" HorizontalAlignment="Left"/>
+                        <TextBlock Style="{StaticResource Hint}" Tag="center" HorizontalAlignment="Center"/>
+                        <TextBlock Style="{StaticResource Hint}" Tag="right" HorizontalAlignment="Right"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource Card}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <CheckBox x:Name="DuckEnabledBox" DockPanel.Dock="Right" Style="{StaticResource Switch}"
+                                  Checked="DuckEnabled_Changed" Unchecked="DuckEnabled_Changed"/>
+                        <TextBlock Style="{StaticResource CardTitle}" Tag="discordTitle" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Ellipse x:Name="DiscordDot" Width="7" Height="7" Fill="{StaticResource TextTertiary}" Margin="0,0,7,0"/>
+                        <TextBlock x:Name="DiscordStatusText" Style="{StaticResource Hint}" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
                     </StackPanel>
-                </Grid>
 
-                <!-- Compact one-line diagnostic: where Discord plays -->
-                <Border Background="#16181c" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
-                    <TextBlock x:Name="DiscordDeviceLabel"
-                               Foreground="{StaticResource TextSecondary}" FontSize="11"
-                               TextWrapping="Wrap"
-                               Text="Discord plays on: —"/>
-                </Border>
+                    <StackPanel x:Name="DuckControls">
+                        <DockPanel>
+                            <TextBlock x:Name="DuckAmountLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/>
+                            <TextBlock Style="{StaticResource Label}" Tag="duckAmount"/>
+                        </DockPanel>
+                        <Slider x:Name="DuckAmountSlider" Minimum="0" Maximum="1" Value="0.5" SmallChange="0.05" LargeChange="0.1"
+                                ValueChanged="DuckAmountSlider_ValueChanged" Tag="duckAmount" Foreground="{StaticResource AccentOrange}"/>
 
-                <!-- Live ducking visualization: fills orange when Discord is being reduced -->
-                <Grid Margin="0,2,0,10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="80"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" x:Name="LabelDuckLive" Text="Discord" Style="{StaticResource Label}"/>
-                    <ProgressBar Grid.Column="1" x:Name="DuckLiveMeter" Minimum="0" Maximum="100" Value="0"
-                                 Foreground="{StaticResource AccentOrange}" Margin="0,5,0,5"/>
-                    <TextBlock Grid.Column="2" x:Name="DuckLiveLabel" Style="{StaticResource Value}" Text="100%"/>
-                </Grid>
+                        <DockPanel Margin="0,8,0,0">
+                            <TextBlock x:Name="DuckLiveLabel" DockPanel.Dock="Right" Style="{StaticResource Value}" Width="40" Text="100%"/>
+                            <TextBlock Style="{StaticResource Label}" Tag="discordNow" Width="96" VerticalAlignment="Center"/>
+                            <ProgressBar x:Name="DuckLiveMeter" Maximum="100" Value="100" Foreground="{StaticResource AccentOrange}"
+                                         VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        </DockPanel>
+                    </StackPanel>
 
-                <DockPanel Margin="0,0,0,8">
-                    <Button x:Name="TestDuckButton" DockPanel.Dock="Right" Click="TestDuckButton_Click"
-                            Style="{StaticResource GhostButton}" Content="Test"
-                            Padding="14,5" FontSize="11.5" MinWidth="120"/>
-                    <CheckBox x:Name="DuckEnabledBox" Content="Enable ducking"
-                              IsChecked="True" VerticalAlignment="Center"
-                              Checked="DuckEnabled_Changed" Unchecked="DuckEnabled_Changed"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <Button x:Name="DiscordAutoBtn" Style="{StaticResource GhostButton}" Tag="btnFind" Click="DiscordAutoBtn_Click" Margin="0,0,8,0" MinWidth="80"/>
+                        <Button x:Name="TestDuckButton" Style="{StaticResource GhostButton}" Tag="btnTest" Click="TestDuckButton_Click" MinWidth="80"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ================= DEVICES ================= -->
+        <Expander x:Name="SetupExpander" Grid.Row="4" Margin="0,0,0,14">
+            <Expander.Header>
+                <DockPanel>
+                    <TextBlock x:Name="SetupSummary" DockPanel.Dock="Right" Style="{StaticResource Hint}" FontSize="11.5"
+                               VerticalAlignment="Center" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" MaxWidth="520"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Tag="setupTitle"/>
                 </DockPanel>
-
-
-
-                <Grid Margin="0,8,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelDuckAmount" Style="{StaticResource Label}" Text="Duck amount (% reduction)"/>
-                        <Slider x:Name="DuckAmountSlider" Minimum="0" Maximum="1" Value="0.5"
-                                TickFrequency="0.25" TickPlacement="None"
-                                IsSnapToTickEnabled="False"
-                                ValueChanged="DuckAmountSlider_ValueChanged"/>
+            </Expander.Header>
+            <StackPanel>
+                <!-- 1: source -->
+                <DockPanel Margin="0,4,0,14">
+                    <Border DockPanel.Dock="Left" Style="{StaticResource StepBadge}"><TextBlock Style="{StaticResource StepNumber}" Text="1"/></Border>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Label}" Foreground="{StaticResource TextPrimary}" Tag="step1"/>
+                        <TextBlock Style="{StaticResource Hint}" Tag="step1.hint" Margin="0,1,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="260"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="InputDeviceBox" DisplayMemberPath="FriendlyName"
+                                      DropDownOpened="DeviceBox_DropDownOpened" SelectionChanged="DeviceBox_SelectionChanged"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+                                <ProgressBar x:Name="SourceMeter" Width="54" Maximum="100" Value="0" Foreground="{StaticResource AccentGreen}" Margin="0,0,8,0"/>
+                                <TextBlock x:Name="SourceSignalText" Style="{StaticResource Hint}" FontSize="11.5" TextWrapping="Wrap" Width="196"/>
+                            </StackPanel>
+                        </Grid>
                     </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="DuckAmountLabel" Style="{StaticResource Value}" Text="50%"/>
-                </Grid>
-
-                <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                        <TextBlock x:Name="LabelDuckThreshold" Style="{StaticResource Label}" Text="Trigger threshold (dB)"/>
-                        <Slider x:Name="DuckThresholdSlider" Minimum="-70" Maximum="-5" Value="-34"
-                                TickFrequency="5" IsSnapToTickEnabled="True"
-                                ValueChanged="DuckThresholdSlider_ValueChanged"/>
+                </DockPanel>
+                <!-- 2: output -->
+                <DockPanel Margin="0,0,0,14">
+                    <Border DockPanel.Dock="Left" Style="{StaticResource StepBadge}"><TextBlock Style="{StaticResource StepNumber}" Text="2"/></Border>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Label}" Foreground="{StaticResource TextPrimary}" Tag="step2" Margin="0,0,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="260"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="OutputDeviceBox" DisplayMemberPath="FriendlyName"
+                                      DropDownOpened="DeviceBox_DropDownOpened" SelectionChanged="DeviceBox_SelectionChanged"/>
+                            <Button x:Name="TestToneButton" Grid.Column="1" HorizontalAlignment="Left" Margin="12,0,0,0"
+                                    Style="{StaticResource GhostButton}" Tag="testTone" Click="TestToneButton_Click"/>
+                        </Grid>
                     </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="DuckThresholdLabel" Style="{StaticResource Value}" Text="-34"/>
-                </Grid>
+                </DockPanel>
+                <!-- 3: discord device -->
+                <DockPanel>
+                    <Border DockPanel.Dock="Left" Style="{StaticResource StepBadge}"><TextBlock Style="{StaticResource StepNumber}" Text="3"/></Border>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Label}" Foreground="{StaticResource TextPrimary}" Tag="step3" Margin="0,0,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="260"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="DiscordSourceBox" DisplayMemberPath="FriendlyName"
+                                      DropDownOpened="DeviceBox_DropDownOpened" SelectionChanged="DiscordSourceBox_SelectionChanged"/>
+                        </Grid>
+                    </StackPanel>
+                </DockPanel>
             </StackPanel>
-        </Border>
+        </Expander>
 
-            </StackPanel><!-- /COL 3 -->
-        </Grid><!-- /three-column body -->
+        <!-- ================= FINE-TUNING ================= -->
+        <Expander x:Name="FineExpander" Grid.Row="5" Margin="0,0,0,12">
+            <Expander.Header>
+                <TextBlock Style="{StaticResource CardTitle}" Tag="fineTitle"/>
+            </Expander.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="28"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <DockPanel><TextBlock x:Name="CeilingLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Style="{StaticResource Label}" Tag="ceiling"/></DockPanel>
+                    <Slider x:Name="CeilingSlider" Minimum="-24" Maximum="0" Value="-1" SmallChange="0.5" LargeChange="1" ValueChanged="CeilingSlider_ValueChanged" Tag="ceiling" Margin="0,0,0,8"/>
+                    <DockPanel><TextBlock x:Name="ReleaseLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Style="{StaticResource Label}" Tag="release"/></DockPanel>
+                    <Slider x:Name="ReleaseSlider" Minimum="5" Maximum="500" Value="50" SmallChange="5" LargeChange="25" ValueChanged="ReleaseSlider_ValueChanged" Tag="release" Margin="0,0,0,8"/>
+                    <DockPanel><TextBlock x:Name="LookaheadLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Style="{StaticResource Label}" Tag="lookahead"/></DockPanel>
+                    <Slider x:Name="LookaheadSlider" Minimum="0" Maximum="200" Value="5" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="LookaheadSlider_ValueChanged" Tag="lookahead" Margin="0,0,0,8"/>
+                    <DockPanel><TextBlock x:Name="LatencyLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Style="{StaticResource Label}" Tag="latency"/></DockPanel>
+                    <Slider x:Name="LatencySlider" Minimum="10" Maximum="200" Value="30" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="LatencySlider_ValueChanged" Tag="latency" Margin="0,0,0,8"/>
+                    <DockPanel><TextBlock x:Name="DuckThresholdLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Style="{StaticResource Label}" Tag="threshold"/></DockPanel>
+                    <Slider x:Name="DuckThresholdSlider" Minimum="-70" Maximum="-5" Value="-34" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="DuckThresholdSlider_ValueChanged" Tag="threshold" Foreground="{StaticResource AccentOrange}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource SectionTitle}" Tag="startupTitle" Margin="0,2,0,8"/>
+                    <CheckBox x:Name="AutoStartWithWindowsBox" Tag="autoStart" Checked="AutoStartWithWindows_Changed" Unchecked="AutoStartWithWindows_Changed"/>
+                    <CheckBox x:Name="AutoEngageOnVPilotBox" Tag="autoEngage" Checked="AutoEngageOnVPilot_Changed" Unchecked="AutoEngageOnVPilot_Changed"/>
+                    <CheckBox x:Name="MinimizeToTrayBox" Tag="minTray" Checked="MinimizeToTray_Changed" Unchecked="MinimizeToTray_Changed"/>
+                    <CheckBox x:Name="StartMinimizedBox" Tag="startMin" Checked="StartMinimized_Changed" Unchecked="StartMinimized_Changed"/>
+                    <TextBlock Style="{StaticResource SectionTitle}" Tag="diagTitle" Margin="0,18,0,6"/>
+                    <TextBlock x:Name="DiagText" Style="{StaticResource Hint}" FontFamily="Cascadia Mono, Consolas" FontSize="11" LineHeight="17"/>
+                </StackPanel>
+            </Grid>
+        </Expander>
 
-        <!-- ======== Route info ======== -->
-        <TextBlock Grid.Row="4" x:Name="RouteInfoLabel"
-                   Foreground="{StaticResource TextTertiary}" FontSize="11"
-                   TextWrapping="Wrap" Margin="0,4,0,12"
-                   Text="Pick a non-monitored source device (one not connected to your speakers)."/>
-
-        <!-- ======== Buttons ======== -->
-        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="BypassButton" Style="{StaticResource GhostButton}" Content="Bypass"
-                    Click="BypassButton_Click" MinWidth="100" Margin="0,0,8,0"
-                    IsEnabled="False"/>
-            <Button x:Name="StartStopButton" Style="{StaticResource PrimaryButton}" Content="Start"
-                    Click="StartStopButton_Click" MinWidth="120"/>
-        </StackPanel>
-
-        <!-- ======== Footer credit ======== -->
-        <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Center"
-                    Margin="0,16,0,0">
-            <TextBlock x:Name="FooterPre" Text="Made with " Foreground="{StaticResource TextTertiary}" FontSize="11"/>
-            <TextBlock Text="♥" Foreground="#ef4444" FontSize="12" Margin="0,-1,0,0"/>
-            <TextBlock x:Name="FooterPost" Text=" in Gifhorn  ·  Thomas Kant" Foreground="{StaticResource TextTertiary}" FontSize="11"/>
-        </StackPanel>
+        <!-- ================= FOOTER ================= -->
+        <DockPanel Grid.Row="6" Margin="4,0">
+            <TextBlock x:Name="VersionLabel" DockPanel.Dock="Left" Style="{StaticResource Hint}"/>
+            <TextBlock HorizontalAlignment="Right" Style="{StaticResource Hint}">
+                <Run x:Name="FooterPre"/><Run Text="♥" Foreground="#f87171"/><Run x:Name="FooterPost"/>
+            </TextBlock>
+        </DockPanel>
     </Grid>
+    </ScrollViewer>
 </Window>

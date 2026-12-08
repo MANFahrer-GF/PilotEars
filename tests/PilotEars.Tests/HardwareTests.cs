@@ -178,7 +178,7 @@ public class HardwareTests
         {
             ProcessNameMatches = Array.Empty<string>(),
             ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
-            LastDiscordDeviceId = device.ID,
+            PinnedDeviceId = device.ID,
             DuckAmount = 0.6f,
             AttackMs = 30,
             ReleaseMs = 200,
@@ -210,6 +210,54 @@ public class HardwareTests
         Assert.False(File.Exists(DuckRestoreJournal.FilePath), "journal left behind after clean stop");
         }
         finally { session.Volume = 1f; }   // the engine tests share this process's session
+    }
+
+    [HardwareFact]
+    public async Task Sessions_on_other_devices_are_restored_when_a_device_gets_pinned()
+    {
+        // Regression: in automatic mode the first scan locked onto one device;
+        // Discord sessions on the other devices then left the list while ducked
+        // and stayed quiet for good.
+        var devA = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        var devB = FindRender(Env("PILOTEARS_HW_OUTPUT2", "G733"));
+        DuckRestoreJournal.FilePath = Path.Combine(Path.GetTempPath(), $"pilotears-journal-{Guid.NewGuid():N}.json");
+
+        using var toneA = PlayTone(devA, 440, -45f, out _);
+        using var toneB = PlayTone(devB, 440, -45f, out _);
+        await Task.Delay(500);
+        var volA = toneA.SessionVolume; var volB = toneB.SessionVolume;
+        volA.Volume = 0.9f; volB.Volume = 0.7f;
+        try
+        {
+            float trigger = 0f;
+            using var ducker = new DiscordDucker(() => trigger)
+            {
+                ProcessNameMatches = Array.Empty<string>(),
+                ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
+                PinnedDeviceId = null,                 // automatic: every device
+                DuckAmount = 0.5f, AttackMs = 30, ReleaseMs = 150, MinHoldMs = 100, TriggerThreshold = 0.02f,
+            };
+            ducker.Start();
+            await Task.Delay(1300);
+            trigger = 1f;
+            await Task.Delay(2500);                    // several rescans while ducked
+            _log.WriteLine($"auto mode, ducked: A {volA.Volume:F3}, B {volB.Volume:F3}");
+            Assert.InRange(volA.Volume, 0.43f, 0.47f);
+            Assert.InRange(volB.Volume, 0.33f, 0.37f); // both stay ducked: no self-lock any more
+
+            ducker.PinnedDeviceId = devA.ID;           // user picks device A mid-duck
+            await Task.Delay(1500);
+            _log.WriteLine($"A pinned: A {volA.Volume:F3}, B {volB.Volume:F4}");
+            Assert.InRange(volA.Volume, 0.43f, 0.47f);
+            Assert.Equal(0.7f, volB.Volume, 3);        // B left the list → restored
+
+            trigger = 0f;
+            await Task.Delay(1500);
+            ducker.Stop();
+            Assert.Equal(0.9f, volA.Volume, 3);
+            Assert.Equal(0.7f, volB.Volume, 3);
+        }
+        finally { volA.Volume = 1f; volB.Volume = 1f; }
     }
 
     // Fit the sine at the best frequency near the estimate. A 0.01 Hz estimation

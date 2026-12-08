@@ -37,7 +37,9 @@ public sealed class Settings
     // Start the app already minimized (useful with AutoStartWithWindows).
     public bool StartMinimized { get; set; } = false;
 
+    // PILOTEARS_SETTINGS points to another file: test runs never touch real settings.
     public static string FilePath { get; set; } =
+        Environment.GetEnvironmentVariable("PILOTEARS_SETTINGS") is { Length: > 0 } custom ? custom :
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                      "PilotEars", "settings.json");
 

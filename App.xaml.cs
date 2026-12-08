@@ -47,8 +47,7 @@ public partial class App : System.Windows.Application
             LogCrash("UI", e.Exception);
             Audio.DiscordDucker.EmergencyRestoreAll();
             System.Windows.MessageBox.Show(
-                "PilotEars hit an unexpected error and has to close.\n" +
-                "Discord's volume has been restored.\n\nDetails: " + CrashLogPath,
+                Ui.Loc.F("crashMsg", CrashLogPath),
                 "PilotEars", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
         };
         System.AppDomain.CurrentDomain.UnhandledException += (_, e) =>
