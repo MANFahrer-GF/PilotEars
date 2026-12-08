@@ -50,7 +50,7 @@ public static class ConfigRules
         Range("limiterLookaheadMs", old.LimiterLookaheadMs, next.LimiterLookaheadMs, 0, 200);
         Range("pan", old.Pan, next.Pan, -1, 1);
         Range("duckAmount", old.DuckAmount, next.DuckAmount, 0, 1);
-        Range("duckThreshold", old.DuckThreshold, next.DuckThreshold, 1e-4, 1);
+        Range("duckThreshold", old.DuckThreshold, next.DuckThreshold, 3e-4, 0.6);   // −70…−5 dB, like the slider
         Range("duckAttackMs", old.DuckAttackMs, next.DuckAttackMs, 1, 2000);
         Range("duckReleaseMs", old.DuckReleaseMs, next.DuckReleaseMs, 1, 10000);
 
@@ -61,10 +61,14 @@ public static class ConfigRules
         Device("outputDeviceId", old.OutputDeviceId, next.OutputDeviceId, deviceExists);
         Device("discordSourceDeviceId", old.DiscordSourceDeviceId, next.DiscordSourceDeviceId, deviceExists);
 
-        next.CustomPresets ??= new();
-        if (JsonSerializer.Serialize(old.CustomPresets) != JsonSerializer.Serialize(next.CustomPresets))
+        // null would silently delete every preset: refuse it
+        if (next.CustomPresets is null) throw Invalid("customPresets", "must be a list");
+        old.CustomPresets ??= new();
+        // Only new or edited presets are checked: an old entry from an earlier
+        // version must not block saving or deleting other presets.
+        foreach (var p in next.CustomPresets)
         {
-            foreach (var p in next.CustomPresets)
+            if (p is not null && old.CustomPresets.Any(o => SamePreset(o, p))) continue;
             {
                 if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 40)
                     throw Invalid("customPresets", "every preset needs a name (1–40 characters)");
@@ -74,10 +78,15 @@ public static class ConfigRules
                 Range("customPresets.lookaheadMs", double.NaN, p.LookaheadMs, 0, 200);
                 Range("customPresets.pan", double.NaN, p.Pan, -1, 1);
             }
-            if (next.CustomPresets.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
-                throw Invalid("customPresets", "preset names must be unique");
         }
+        if (next.CustomPresets.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)
+            && !old.CustomPresets.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+            throw Invalid("customPresets", "preset names must be unique");
     }
+
+    private static bool SamePreset(PresetData? a, PresetData b) =>
+        a is not null && a.Name == b.Name && a.TargetDb.Equals(b.TargetDb) && a.CeilingDb.Equals(b.CeilingDb) &&
+        a.ReleaseMs.Equals(b.ReleaseMs) && a.LookaheadMs.Equals(b.LookaheadMs) && a.Pan.Equals(b.Pan);
 
     private static void Range(string name, double old, double value, double min, double max)
     {

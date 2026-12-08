@@ -11,7 +11,7 @@
         WindowStyle="ToolWindow">
     <StackPanel Margin="22" MinWidth="320">
         <TextBlock x:Name="PromptText" Text="Preset name:" FontSize="13" Margin="0,0,0,8"/>
-        <TextBox x:Name="NameBox" Padding="8,6" FontSize="14"
+        <TextBox x:Name="NameBox" MaxLength="40" Padding="8,6" FontSize="14"
                  Background="#2a2d35" Foreground="#ebebf0" BorderBrush="#3a3d45"
                  KeyDown="NameBox_KeyDown"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">

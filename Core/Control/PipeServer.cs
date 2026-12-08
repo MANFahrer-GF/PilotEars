@@ -17,6 +17,9 @@ public sealed class PipeServer : IDisposable
 {
     public const string DefaultPipeName = "PilotEars.v1";
     public const int MaxClients = 8;
+    public const int MaxLineBytes = 1 << 20;          // a request longer than 1 MiB is refused
+    private const int BufferBytes = 64 * 1024;         // replies never wait for the client to read
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
 
     private readonly PilotEarsController _ctl;
     private readonly string _pipeName;
@@ -24,6 +27,7 @@ public sealed class PipeServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly List<Client> _clients = new();
     private Task? _acceptLoop;
+    private bool _ownsName;   // our first instance was created with FirstPipeInstance
 
     /// <summary>A client sent <c>showWindow</c> (or a second app start asked for the window).</summary>
     public event Action? ShowWindowRequested;
@@ -48,11 +52,18 @@ public sealed class PipeServer : IDisposable
         while (!ct.IsCancellationRequested)
         {
             NamedPipeServerStream pipe;
-            try { pipe = CreatePipe(); }
+            try
+            {
+                // The very first instance must be new: if someone else (another user
+                // session, or a squatter) already holds the name, we never join their
+                // pipe under their ACL — we stay without remote control and retry.
+                pipe = CreatePipe(first: !_ownsName);
+                _ownsName = true;
+            }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
-                // all instances busy (MaxClients) or the name is taken — try again soon
-                try { await Task.Delay(500, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                // all instances busy (MaxClients) or the name is held by someone else
+                try { await Task.Delay(_ownsName ? 500 : 2000, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
                 continue;
             }
             try
@@ -71,15 +82,17 @@ public sealed class PipeServer : IDisposable
     }
 
     // Current user only (full access), network logons explicitly denied.
-    private NamedPipeServerStream CreatePipe()
+    private NamedPipeServerStream CreatePipe(bool first)
     {
         var security = new PipeSecurity();
-        var me = WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("no user SID");
+        using var identity = WindowsIdentity.GetCurrent();
+        var me = identity.User ?? throw new InvalidOperationException("no user SID");
         security.AddAccessRule(new PipeAccessRule(me, PipeAccessRights.FullControl, AccessControlType.Allow));
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
                                                   PipeAccessRights.FullControl, AccessControlType.Deny));
         return NamedPipeServerStreamAcl.Create(_pipeName, PipeDirection.InOut, MaxClients, PipeTransmissionMode.Byte,
-                                               PipeOptions.Asynchronous, 0, 0, security);
+                                               PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : 0),
+                                               BufferBytes, BufferBytes, security);
     }
 
     public void Dispose()
@@ -227,13 +240,20 @@ public sealed class PipeServer : IDisposable
             ctl.Error += onError;
             try
             {
-                using var reader = new StreamReader(_pipe, Utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+                var reader = new LineReader(_pipe);
                 while (!ct.IsCancellationRequested && !_closed)
                 {
                     var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
                     if (line is null) break;   // client hung up
+                    if (line == LineReader.TooLong)
+                    {
+                        await SendAsync(ErrorReply(null, ErrorCodes.BadRequest, $"request longer than {MaxLineBytes} bytes")).ConfigureAwait(false);
+                        break;
+                    }
                     if (string.IsNullOrWhiteSpace(line)) continue;
-                    _ = HandleLineAsync(line);   // long commands (testDucking) must not block the next request
+                    // One request after the other, in the order sent: "start" then
+                    // "stop" never swap, and getConfig after setConfig sees the change.
+                    await HandleLineAsync(line).ConfigureAwait(false);
                 }
             }
             catch { /* broken pipe / cancelled */ }
@@ -294,7 +314,7 @@ public sealed class PipeServer : IDisposable
                 _meterCts = null;
                 _tap?.Dispose();
                 _tap = null;
-                if (hz == 0) return;
+                if (hz == 0 || _closed) return;
                 var cts = _meterCts = new CancellationTokenSource();
                 var tap = _tap = _server._ctl.CreateMeterTap();
                 _ = Task.Run(() => MeterLoopAsync(tap, TimeSpan.FromMilliseconds(1000.0 / hz), cts.Token));
@@ -321,12 +341,15 @@ public sealed class PipeServer : IDisposable
         {
             if (_closed) return;
             var bytes = Utf8.GetBytes(message.ToJsonString() + "\n");
-            await _writeLock.WaitAsync().ConfigureAwait(false);
+            // A client that stops reading gets dropped after 5 s instead of
+            // piling up events (and memory) forever.
+            if (!await _writeLock.WaitAsync(WriteTimeout).ConfigureAwait(false)) { Close(); return; }
             try
             {
                 if (_closed) return;
-                await _pipe.WriteAsync(bytes).ConfigureAwait(false);
-                await _pipe.FlushAsync().ConfigureAwait(false);
+                using var timeout = new CancellationTokenSource(WriteTimeout);
+                await _pipe.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
+                await _pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
             }
             catch { Close(); }
             finally { _writeLock.Release(); }
@@ -339,5 +362,36 @@ public sealed class PipeServer : IDisposable
             SubscribeMeters(0);
             try { _pipe.Dispose(); } catch { }
         }
+    }
+
+    /// <summary>UTF-8 lines with a size limit (StreamReader would buffer any amount).</summary>
+    private sealed class LineReader(Stream stream)
+    {
+        public const string TooLong = "\u0000too long";
+        private readonly byte[] _buffer = new byte[8192];
+        private readonly MemoryStream _line = new();
+        private int _pos, _len;
+
+        public async Task<string?> ReadLineAsync(CancellationToken ct)
+        {
+            _line.SetLength(0);
+            while (true)
+            {
+                if (_pos == _len)
+                {
+                    _len = await stream.ReadAsync(_buffer, ct).ConfigureAwait(false);
+                    _pos = 0;
+                    if (_len == 0) return _line.Length > 0 ? Decode() : null;
+                }
+                int nl = Array.IndexOf(_buffer, (byte)'\n', _pos, _len - _pos);
+                int end = nl < 0 ? _len : nl;
+                _line.Write(_buffer, _pos, end - _pos);
+                _pos = nl < 0 ? _len : nl + 1;
+                if (_line.Length > MaxLineBytes) return TooLong;
+                if (nl >= 0) return Decode();
+            }
+        }
+
+        private string Decode() => Encoding.UTF8.GetString(_line.GetBuffer(), 0, (int)_line.Length).TrimEnd('\r');
     }
 }

@@ -34,6 +34,9 @@ public partial class App : System.Windows.Application
 
     private Mutex? _instanceMutex;
     private bool _ownsMutex;
+    // Only the instance that owns the mutex may replay the Discord crash journal:
+    // a second start that exits must not undo the running instance's ducking.
+    private static volatile bool _isTheInstance;
     private bool _startedHeadless;
     private MainWindow? _window;
     private System.Windows.Forms.NotifyIcon? _tray;
@@ -48,8 +51,6 @@ public partial class App : System.Windows.Application
             .OnBeforeUninstallFastCallback(_ => UnregisterInstallPath())
             .Run();
 
-        // If the previous run died while Discord was ducked, put its volume back.
-        Audio.DuckRestoreJournal.RestoreLeftovers();
         InstallCrashHandlers();
     }
 
@@ -62,31 +63,54 @@ public partial class App : System.Windows.Application
         _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out _ownsMutex);
         if (!_ownsMutex)
         {
-            if (!_startedHeadless) AskRunningInstanceToShowWindow();
+            if (!_startedHeadless && !AskRunningInstanceToShowWindow())
+                System.Windows.MessageBox.Show(Ui.Loc.T("alreadyRunning"), "PilotEars",
+                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
             Shutdown();
             return;
         }
+
+        // If the previous run died while Discord was ducked, put its volume back.
+        // Only here, as the one instance: a second start must not undo the running
+        // instance's ducking (or delete its journal) in the middle of a transmission.
+        _isTheInstance = true;
+        Audio.DuckRestoreJournal.RestoreLeftovers();
 
         RegisterInstallPath(force: e.Args.Any(a => string.Equals(a, "--register", StringComparison.OrdinalIgnoreCase)));
         Controller = new PilotEarsController();
         Ui.Loc.Lang = Controller.Config.Language ?? "DE";
         Pipe = new PipeServer(Controller, AppVersion());
-        Pipe.ShowWindowRequested += () => Dispatcher.BeginInvoke(ShowMainWindow);
+        Pipe.ShowWindowRequested += () => Dispatcher.BeginInvoke(() => ShowMainWindow());
         Pipe.ShutdownRequested += () => Dispatcher.BeginInvoke(Quit);
         Pipe.Start();
+        // the tray follows changes made over the pipe (language, tray option)
+        Controller.ConfigChanged += (cfg, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (_window is null) Ui.Loc.Lang = cfg.Language ?? "DE";
+            UpdateTray();
+        });
 
         // Fire-and-forget update check on startup. Downloads in the background
         // and notifies MainWindow via UpdateReady so user sees a visible pill.
         _ = TryCheckForUpdatesAsync();
 
         if (_startedHeadless) UpdateTray();
-        else ShowMainWindow();
+        else ShowMainWindow(atStartup: true);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         try { Pipe?.Dispose(); } catch { }
-        try { (Controller as IDisposable)?.Dispose(); } catch { }
+        // A driver call that hangs while stopping must not leave an invisible
+        // zombie that holds the instance lock: wait 5 s, then restore Discord and go.
+        var stop = Task.Run(() => { try { (Controller as IDisposable)?.Dispose(); } catch { } });
+        if (!stop.Wait(TimeSpan.FromSeconds(5)))
+        {
+            LogCrash("exit", new TimeoutException("audio did not stop within 5 s"));
+            if (_isTheInstance) Audio.DiscordDucker.EmergencyRestoreAll();
+            if (_ownsMutex) try { _instanceMutex?.ReleaseMutex(); } catch { }
+            Environment.Exit(1);
+        }
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         if (_ownsMutex) try { _instanceMutex?.ReleaseMutex(); } catch { }
         _instanceMutex?.Dispose();
@@ -95,12 +119,14 @@ public partial class App : System.Windows.Application
 
     // ═══════════════════════════ window / tray ═══════════════════════════
 
-    public void ShowMainWindow()
+    public void ShowMainWindow() => ShowMainWindow(atStartup: false);
+
+    private void ShowMainWindow(bool atStartup)
     {
         if (_quitting) return;
         if (_window is null)
         {
-            _window = new MainWindow(Controller);
+            _window = new MainWindow(Controller, startMinimized: atStartup);
             _window.Closed += (_, _) => { _window = null; OnWindowClosed(); };
             _window.Show();
         }
@@ -153,7 +179,8 @@ public partial class App : System.Windows.Application
         _tray.Visible = true;
     }
 
-    private static void AskRunningInstanceToShowWindow()
+    /// <returns>false if the running instance did not answer.</returns>
+    private static bool AskRunningInstanceToShowWindow()
     {
         try
         {
@@ -163,9 +190,12 @@ public partial class App : System.Windows.Application
             pipe.Write(line);
             pipe.Flush();
             using var reader = new System.IO.StreamReader(pipe);
-            reader.ReadLine();   // wait for the answer, so the window is up before we leave
+            // the answer means the request arrived (the window opens right after);
+            // never hang invisibly waiting for it
+            var answer = reader.ReadLineAsync();
+            return answer.Wait(TimeSpan.FromSeconds(3)) && answer.Result is not null;
         }
-        catch { /* the other instance is starting or stuck — nothing more we can do */ }
+        catch { return false; /* the other instance is starting or stuck */ }
     }
 
     // ═══════════════════════════ install path for AeroACARS ═══════════════════════════
@@ -219,7 +249,7 @@ public partial class App : System.Windows.Application
         DispatcherUnhandledException += (_, e) =>
         {
             LogCrash("UI", e.Exception);
-            Audio.DiscordDucker.EmergencyRestoreAll();
+            if (_isTheInstance) Audio.DiscordDucker.EmergencyRestoreAll();
             System.Windows.MessageBox.Show(
                 Ui.Loc.F("crashMsg", CrashLogPath),
                 "PilotEars", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
@@ -227,14 +257,14 @@ public partial class App : System.Windows.Application
         System.AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             LogCrash("background", e.ExceptionObject as System.Exception);
-            Audio.DiscordDucker.EmergencyRestoreAll();
+            if (_isTheInstance) Audio.DiscordDucker.EmergencyRestoreAll();
         };
         System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             LogCrash("task", e.Exception);
             e.SetObserved();   // a forgotten task must not take the app down
         };
-        System.AppDomain.CurrentDomain.ProcessExit += (_, _) => Audio.DiscordDucker.EmergencyRestoreAll();
+        System.AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (_isTheInstance) Audio.DiscordDucker.EmergencyRestoreAll(); };
     }
 
     internal static void LogCrash(string where, System.Exception? ex)

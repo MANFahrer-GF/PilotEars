@@ -39,7 +39,9 @@ public sealed class PilotEarsController : IDisposable
     private bool _activePresetIsCustom;
     private MMDevice? _inDev, _outDev;
     private int _meterBusy;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _runId;            // +1 per successful start: stale device-loss events are ignored
+    private bool _duckerForTest;   // ducker loop started only for testDucking (engine off)
 
     /// <summary>Raised whenever <see cref="Status"/> changes.</summary>
     public event Action<ControllerStatus>? StatusChanged;
@@ -54,11 +56,19 @@ public sealed class PilotEarsController : IDisposable
     {
         _settingsPath = settingsPath ?? Settings.FilePath;
         _cfg = Settings.Load(_settingsPath);
+        _cfg.CustomPresets ??= new();   // a hand-edited file may say null
+        _cfg.CustomPresets.RemoveAll(p => p is null);
         _vpilotProbe = vpilotProbe ?? DetectVPilot;
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
         _ducker = new DiscordDucker(() => _engine.CurrentInputEnvelope);
-        _engine.UnexpectedlyStopped += ex => _worker.Post(() => OnEngineLost(ex));
+        // remember which run died: a loss event that is still queued when the
+        // devices were switched must not tear down the new, healthy chain
+        _engine.UnexpectedlyStopped += ex =>
+        {
+            int run = Volatile.Read(ref _runId);
+            _worker.Post(() => OnEngineLost(ex, run));
+        };
 
         _worker.Invoke(() =>
         {
@@ -93,6 +103,7 @@ public sealed class PilotEarsController : IDisposable
     /// <exception cref="ControllerException">no_devices, same_device, device_not_found, already_running, start_failed</exception>
     public ControllerStatus Start() => _worker.Invoke(() =>
     {
+        ThrowIfDisposed();
         if (_state == EngineState.Reconnecting) _state = EngineState.Off;   // a manual start wins
         try
         {
@@ -121,7 +132,7 @@ public sealed class PilotEarsController : IDisposable
     public bool Bypass
     {
         get => _engine.Bypass;
-        set => _worker.Invoke(() => { _engine.Bypass = value && _engine.IsRunning; Publish(); });
+        set => _worker.Invoke(() => { if (_disposed) return; _engine.Bypass = value && _engine.IsRunning; Publish(); });
     }
 
     private void StartCore()
@@ -160,6 +171,8 @@ public sealed class PilotEarsController : IDisposable
         _engine.Bypass = false;
         // The loop always runs (detection + meters); Enabled gates volume changes.
         _ducker.Start();
+        _duckerForTest = false;   // the engine owns the loop now
+        Interlocked.Increment(ref _runId);
         _state = EngineState.Running;
         _lastError = null;
     }
@@ -175,8 +188,9 @@ public sealed class PilotEarsController : IDisposable
     }
 
     // Device loss (unplug, BT sleep, driver reset) → keep retrying every 2 s.
-    private void OnEngineLost(Exception? ex)
+    private void OnEngineLost(Exception? ex, int run)
     {
+        if (_disposed || run != _runId) return;   // a later start already replaced that chain
         if (!_engine.IsRunning) return;   // capture + playback both report it — handle once
         StopCore();
         _state = EngineState.Reconnecting;
@@ -188,7 +202,7 @@ public sealed class PilotEarsController : IDisposable
 
     /// <summary>Test hook: behaves as if the audio device had just vanished.</summary>
     internal void SimulateDeviceLost() =>
-        _worker.Invoke(() => OnEngineLost(new IOException("simulated device loss")));
+        _worker.Invoke(() => OnEngineLost(new IOException("simulated device loss"), _runId));
 
     // ═══════════════════════════ settings / presets ═══════════════════════════
 
@@ -206,8 +220,9 @@ public sealed class PilotEarsController : IDisposable
     public Settings SetConfig(JsonObject patch, object? source = null) =>
         ReplaceConfig(old => ConfigRules.Merge(old, patch), source, saveNow: true);
 
-    private Settings ReplaceConfig(Func<Settings, Settings> make, object? source, bool saveNow) => _worker.Invoke(() =>
+    private Settings ReplaceConfig(Func<Settings, Settings> make, object? source, bool saveNow, Action? beforePublish = null) => _worker.Invoke(() =>
     {
+        ThrowIfDisposed();
         var old = _cfg;
         var next = make(old);
         next.InputDeviceId = NullIfEmpty(next.InputDeviceId);
@@ -236,6 +251,7 @@ public sealed class PilotEarsController : IDisposable
             }
         }
 
+        beforePublish?.Invoke();
         if (saveNow) SaveNow(); else _saveTimer.Change(400, Timeout.Infinite);
         ConfigChanged?.Invoke(next, source);
         Publish();
@@ -254,7 +270,16 @@ public sealed class PilotEarsController : IDisposable
         if (builtin is null && saved is null)
             throw new ControllerException(ErrorCodes.PresetNotFound, $"no preset named '{name}'");
 
-        var result = UpdateConfig(s =>
+        var result = ReplaceConfig(old => { var s = old.Clone(); Apply(s); return s; }, source, saveNow: true,
+            beforePublish: () =>
+            {
+                // set before the status goes out: clients never see a wrong preset in between
+                _activePreset = builtin is not null ? name : saved!.Name;
+                _activePresetIsCustom = builtin is null;
+            });
+        return result;
+
+        void Apply(Settings s)
         {
             if (builtin is { } m)
             {
@@ -266,11 +291,7 @@ public sealed class PilotEarsController : IDisposable
                 (s.NormalizerTargetDb, s.LimiterCeilingDb, s.LimiterReleaseMs, s.LimiterLookaheadMs, s.Pan) =
                     (saved!.TargetDb, saved.CeilingDb, saved.ReleaseMs, saved.LookaheadMs, saved.Pan);
             }
-        }, source, saveNow: true);
-        _activePreset = builtin is not null ? name : saved!.Name;
-        _activePresetIsCustom = builtin is null;
-        Publish();
-        return result;
+        }
     });
 
     public IReadOnlyList<(string Name, bool BuiltIn)> ListPresets()
@@ -346,7 +367,31 @@ public sealed class PilotEarsController : IDisposable
     }
 
     /// <summary>Ducks Discord for 2 s; returns how many sessions reacted (0 = none found).</summary>
-    public Task<int> TestDuckingAsync() => _ducker.ForceDuckAsync(2000);
+    public async Task<int> TestDuckingAsync()
+    {
+        // The controller owns the ducker loop. With the engine off, start it here
+        // for the test and stop it afterwards, unless a start took it over meanwhile.
+        // (Left to ForceDuckAsync, its own Stop() would end the loop of an engine
+        // started during the test: ducking silently gone until the next restart.)
+        _worker.Invoke(() =>
+        {
+            ThrowIfDisposed();
+            if (!_ducker.IsRunning) { _ducker.Start(); _duckerForTest = true; }
+        });
+        try
+        {
+            return await _ducker.ForceDuckAsync(2000).ConfigureAwait(false);
+        }
+        finally
+        {
+            await Task.Delay(Math.Max(_ducker.ReleaseMs, 200)).ConfigureAwait(false);   // let the volume come back
+            _worker.Post(() =>
+            {
+                if (_duckerForTest && !_engine.IsRunning) _ducker.Stop();
+                _duckerForTest = false;
+            });
+        }
+    }
 
     // ═══════════════════════════ devices ═══════════════════════════
 
@@ -440,7 +485,9 @@ public sealed class PilotEarsController : IDisposable
                     Error?.Invoke(_lastError);
                 }
             }
-            _wasVPilot = vpilot;
+            // only tracked while the option is on: switching it on with vPilot
+            // already running starts the audio on the next tick (as before)
+            _wasVPilot = vpilot && _cfg.AutoEngageOnVPilot;
 
             if (_state == EngineState.Reconnecting)
             {
@@ -481,6 +528,11 @@ public sealed class PilotEarsController : IDisposable
         if (s == _status) return;
         _status = s;
         StatusChanged?.Invoke(s);
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (_disposed) throw new ControllerException(ErrorCodes.ShuttingDown, "PilotEars is shutting down");
     }
 
     private static bool SameId(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

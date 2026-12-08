@@ -146,6 +146,67 @@ public class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void Null_presets_and_infinite_values_are_rejected()
+    {
+        using var ctl = Create();
+        ctl.UpdateConfig(s => s.CustomPresets.Add(new PresetData { Name = "Keep", TargetDb = -18 }));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["customPresets"] = null })));
+        var inf = JsonNode.Parse("[{\"name\":\"Big\",\"targetDb\":1e39}]");
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["customPresets"] = inf })));
+        Assert.Single(ctl.Config.CustomPresets);
+    }
+
+    [Fact]
+    public void An_old_invalid_preset_does_not_block_new_ones()
+    {
+        var name = new string('x', 60);   // longer than today's 40-character limit
+        using var ctl = Create(new Settings { DuckEnabled = false, CustomPresets = { new PresetData { Name = name } } });
+        ctl.UpdateConfig(s => s.CustomPresets.Add(new PresetData { Name = "New" }));
+        Assert.Equal(2, ctl.Config.CustomPresets.Count);
+        ctl.UpdateConfig(s => s.CustomPresets.RemoveAll(p => p.Name == "New"));
+        Assert.Single(ctl.Config.CustomPresets);
+    }
+
+    [Fact]
+    public void A_custom_preset_with_builtin_values_never_shows_the_builtin_name()
+    {
+        using var ctl = Create();
+        var vatsim = Presets.Builtin("VATSIM")!.Value;
+        ctl.UpdateConfig(s => s.CustomPresets.Add(new PresetData
+        {
+            Name = "Mine", TargetDb = vatsim.Target, CeilingDb = vatsim.Ceiling, ReleaseMs = vatsim.Release, LookaheadMs = vatsim.Lookahead,
+        }));
+        var seen = new List<ControllerStatus>();
+        ctl.StatusChanged += seen.Add;
+        ctl.ApplyPreset("Mine", custom: true);
+        Assert.NotEmpty(seen);
+        Assert.All(seen, s => Assert.Equal("Mine", s.ActivePreset));
+    }
+
+    [Fact]
+    public void Nothing_starts_once_shutdown_began()
+    {
+        var ctl = Create();
+        ctl.Dispose();
+        Assert.ThrowsAny<Exception>(() => ctl.Start());
+        Assert.ThrowsAny<Exception>(() => ctl.UpdateConfig(s => s.Pan = 0.2f));
+    }
+
+    [Fact]
+    public void Switching_auto_start_on_while_vpilot_runs_tries_to_start()
+    {
+        (new Settings { DuckEnabled = false }).Save(SettingsPath);
+        using var ctl = new PilotEarsController(SettingsPath, vpilotProbe: () => true);
+        Thread.Sleep(2500);                       // vPilot seen, option off: nothing happens
+        Assert.Null(ctl.Status.LastError);
+        ctl.UpdateConfig(s => s.AutoEngageOnVPilot = true);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (ctl.Status.LastError is null && sw.ElapsedMilliseconds < 5000) Thread.Sleep(50);
+        Assert.Equal(ErrorCodes.NoDevices, ctl.Status.LastError?.Code);   // it tried (no devices chosen)
+        Assert.True(ctl.Status.VPilotDetected);
+    }
+
+    [Fact]
     public void Calls_from_many_threads_at_once_stay_consistent()
     {
         using var ctl = Create();
@@ -332,6 +393,50 @@ public class PipeServerTests : IDisposable
         var r = await c.Call("shutdown");
         Assert.True(r["ok"]!.GetValue<bool>());
         await signalled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Requests_of_one_client_run_in_the_order_sent()
+    {
+        using var c = new TestClient(_pipeName);
+        // several requests in one write, without waiting for answers
+        var batch = string.Join("\n", Enumerable.Range(1, 20).Select(i =>
+            new JsonObject { ["id"] = i, ["cmd"] = "setConfig", ["args"] = new JsonObject { ["pan"] = i / 100.0 } }.ToJsonString()))
+            + "\n" + new JsonObject { ["id"] = 99, ["cmd"] = "getConfig" }.ToJsonString();
+        var reply = await c.SendRaw(batch, "99");
+        Assert.Equal(0.2, reply["result"]!["pan"]!.GetValue<double>(), 3);
+    }
+
+    [Fact]
+    public async Task An_oversized_request_is_refused_and_the_server_survives()
+    {
+        using (var c = new TestClient(_pipeName))
+        {
+            var huge = new string('a', PipeServer.MaxLineBytes + 10);
+            var reply = await c.SendRaw(huge, "null");
+            Assert.Equal(ErrorCodes.BadRequest, ErrorCode(reply));
+        }
+        using var d = new TestClient(_pipeName);
+        Assert.True((await d.Call("getStatus"))["ok"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_second_server_never_takes_over_an_existing_pipe()
+    {
+        var dir = Path.Combine(_dir, "other");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        new Settings { DuckEnabled = false, NormalizerTargetDb = -25 }.Save(path);
+        using var otherCtl = new PilotEarsController(path, vpilotProbe: () => false);
+        using var intruder = new PipeServer(otherCtl, "intruder", _pipeName);
+        intruder.Start();
+        await Task.Delay(300);
+        for (int i = 0; i < 6; i++)
+        {
+            using var c = new TestClient(_pipeName);
+            var r = await c.Call("hello");
+            Assert.Equal("test", r["result"]!["appVersion"]!.GetValue<string>());
+        }
     }
 
     [Fact]

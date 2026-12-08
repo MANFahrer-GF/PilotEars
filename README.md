@@ -142,6 +142,7 @@ Andere Programme (z. B. AeroACARS) können PilotEars fernsteuern. · Other progr
   - Anfrage · request: `{"id":1,"cmd":"start","args":{}}`
   - Antwort · reply: `{"id":1,"ok":true,"result":{…}}` oder · or `{"id":1,"ok":false,"error":{"code":"device_not_found","message":"…"}}`
   - Ereignis · event: `{"event":"status","data":{…}}`
+  - Anfragen eines Clients werden der Reihe nach beantwortet (eine lange wie `testDucking` hält die folgenden dieses Clients kurz auf); wer parallel arbeiten will, öffnet eine zweite Verbindung. Zeilen über 1 MiB werden abgelehnt, ein Client, der 5 s lang nichts liest, wird getrennt. · One client's requests are answered in order; lines over 1 MiB are refused; a client that reads nothing for 5 s is disconnected.
 - **Testen · Try it:** `tools/PipeProbe` (`dotnet run --project tools/PipeProbe`) verbindet, ruft `hello`/`getStatus`/`start` auf, liest 3 s Pegel mit und stoppt. Einzelbefehle: `PipeProbe applyPreset name=VATSIM`, `PipeProbe setConfig normalizerTargetDb=-16`.
 
 | cmd | args | result |
@@ -167,7 +168,7 @@ Andere Programme (z. B. AeroACARS) können PilotEars fernsteuern. · Other progr
 - `meters` (nach · after `subscribeMeters`): `{"inPeak","inEnv","agcGainDb","limiterReductionDb","outPeak","discordLevel"}`. Pegel in dBFS (Untergrenze −120), Verstärkung und Limiter-Absenkung in dB (Absenkung ≤ 0), `discordLevel` = verbleibende Discord-Lautstärke 0..1. Spitzen seit dem letzten Ereignis, keine geht verloren.
 - `error`: `{"code","message"}` für Fehler ohne Anfrage · for errors nobody asked about (Gerät weg, Autostart fehlgeschlagen).
 
-**Fehlercodes · Error codes:** `no_devices`, `same_device`, `device_not_found`, `device_lost`, `already_running`, `start_failed`, `invalid_value`, `preset_not_found`, `discord_not_found`, `bad_request`, `unknown_command`, `internal_error`. Feste Codes, keine übersetzten Texte; `message` nur fürs Log. Ungültige Werte werden abgelehnt, nie still begrenzt. Bereiche wie die Regler im Fenster · ranges as in the window: `normalizerTargetDb` −30…−6, `limiterCeilingDb` −24…0, `limiterReleaseMs` 5…500, `limiterLookaheadMs` 0…200, `latencyMs` 10…200 (gilt ab dem nächsten Start · applies from the next start), `pan` −1…1, `duckAmount` 0…1.
+**Fehlercodes · Error codes:** `no_devices`, `same_device`, `device_not_found`, `device_lost`, `already_running`, `start_failed`, `invalid_value`, `preset_not_found`, `discord_not_found`, `bad_request`, `unknown_command`, `shutting_down`, `internal_error`. Feste Codes, keine übersetzten Texte; `message` nur fürs Log. Ungültige Werte werden abgelehnt, nie still begrenzt. Bereiche wie die Regler im Fenster · ranges as in the window: `normalizerTargetDb` −30…−6, `limiterCeilingDb` −24…0, `limiterReleaseMs` 5…500, `limiterLookaheadMs` 0…200, `latencyMs` 10…200 (gilt ab dem nächsten Start · applies from the next start), `pan` −1…1, `duckAmount` 0…1.
 
 **Versionierung · Versioning:** `api` ist eine Ganzzahl. Neue Felder und Befehle dürfen dazukommen (Clients ignorieren Unbekanntes). Wer Bestehendes ändert, macht `api` 2 und eine neue Pipe `PilotEars.v2`.
 

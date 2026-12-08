@@ -52,9 +52,13 @@ public partial class MainWindow : Window
 
     private Settings Cfg => _ctl.Config;
 
-    public MainWindow(PilotEarsController controller)
+    private readonly bool _startMinimized;
+
+    /// <param name="startMinimized">Only for the window opened at app start: "start minimized" must not hide a window the user asked for later.</param>
+    public MainWindow(PilotEarsController controller, bool startMinimized = false)
     {
         _ctl = controller;
+        _startMinimized = startMinimized;
         InitializeComponent();
         _uiBuilt = true;
         if (Cfg.CompactMode) Width = 430;   // must be set before the first show
@@ -226,7 +230,7 @@ public partial class MainWindow : Window
         if (App.PendingUpdateInfo is not null) ShowUpdateBanner();
         App.UpdateReady += ShowUpdateBanner;
 
-        if (Cfg.StartMinimized) WindowState = WindowState.Minimized;
+        if (_startMinimized && Cfg.StartMinimized) WindowState = WindowState.Minimized;
 
         await LoadDevicesAsync();
         UpdateSetupState();
@@ -553,7 +557,8 @@ public partial class MainWindow : Window
         var inId = (InputDeviceBox.SelectedItem as DeviceItem)?.Id;
         var outId = (OutputDeviceBox.SelectedItem as DeviceItem)?.Id;
         // running → the controller switches devices on the fly
-        if (!Set(s => { s.InputDeviceId = inId; s.OutputDeviceId = outId; }, saveNow: true))
+        // a box without selection = that device is unplugged right now: keep its id
+        if (!Set(s => { s.InputDeviceId = inId ?? s.InputDeviceId; s.OutputDeviceId = outId ?? s.OutputDeviceId; }, saveNow: true))
             SelectDevicesFromConfig();
         UpdateSetupState();
     }

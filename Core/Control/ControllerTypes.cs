@@ -14,6 +14,7 @@ public static class ErrorCodes
     public const string DiscordNotFound = "discord_not_found";
     public const string BadRequest = "bad_request";
     public const string UnknownCommand = "unknown_command";
+    public const string ShuttingDown = "shutting_down";
     public const string Internal = "internal_error";
 }
 

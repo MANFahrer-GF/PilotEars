@@ -154,8 +154,12 @@ Ergänzungen zu diesem Entwurf:
   ein eingebautes heißen).
 - **`autoDetectDiscord`** liefert zusätzlich `deviceName`.
 - **`testDucking`** liefert `{"ok":true,"sessions":n}`; reagiert keine
-  Discord-Sitzung → Fehler `discord_not_found`. Dauert ca. 2 s; andere Anfragen
-  werden währenddessen weiter beantwortet.
+  Discord-Sitzung → Fehler `discord_not_found`. Dauert ca. 2,5 s.
+- **Reihenfolge:** Anfragen eines Clients werden strikt der Reihe nach beantwortet
+  (nach dem Review: sonst konnte z. B. `stop` ein vorher gesendetes `start`
+  überholen). Ein langes `testDucking` hält die folgenden Anfragen desselben Clients
+  auf; Ereignisse kommen weiter. Zeilen über 1 MiB → `bad_request` und Trennung;
+  wer 5 s nichts liest, wird getrennt. Neuer Fehlercode `shutting_down`.
 - **Neuer Befehl `showWindow`** (öffnet das Fenster der laufenden Instanz; so
   öffnet auch ein zweiter Programmstart das Fenster).
 - **`latencyMs`** wirkt ab dem nächsten Start (wie im Fenster).
@@ -169,8 +173,10 @@ Ergänzungen zu diesem Entwurf:
   dem Schließen des Fensters weiter (Tray). Wurde es normal gestartet, beendet das
   Schließen PilotEars; AeroACARS sollte bei Verbindungsverlust neu verbinden bzw.
   `--headless` starten.
-- **Pipe-Name ist rechnerweit:** Sind zwei Windows-Benutzer gleichzeitig angemeldet,
-  bekommt nur der erste die Pipe (seltener Fall, bewusst so gelassen).
+- **Pipe-Name ist rechnerweit:** PilotEars legt die erste Pipe-Instanz mit
+  `FirstPipeInstance` an und tritt nie einer fremden Pipe bei. Sind zwei
+  Windows-Sitzungen gleichzeitig aktiv, hat nur die erste PilotEars-Instanz eine
+  Fernsteuerung; die zweite läuft ohne (seltener Fall).
 - **Self-contained:** Befehl im README (`dotnet publish … --self-contained true`).
   Eine Release-Pipeline gibt es im Repo noch nicht; das Velopack-Packen muss diesen
   Publish-Ordner verwenden.
