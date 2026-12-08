@@ -23,6 +23,8 @@ public partial class MainWindow : Window
     private readonly Settings _settings;
     private readonly DispatcherTimer _meterTimer;
     private readonly DispatcherTimer _vpilotWatchTimer;
+    private readonly DispatcherTimer _reconnectTimer;
+    private int _reconnectAttempts;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private bool _wasVPilotRunning;
     private bool _loaded;
@@ -45,6 +47,13 @@ public partial class MainWindow : Window
         _vpilotWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _vpilotWatchTimer.Tick += VPilotWatchTimer_Tick;
         _vpilotWatchTimer.Start();
+
+        // Device loss (unplug, BT sleep, driver reset) → show it and keep
+        // retrying in the background until the devices are back.
+        _reconnectTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _reconnectTimer.Tick += ReconnectTimer_Tick;
+        _engine.UnexpectedlyStopped += ex =>
+            Dispatcher.BeginInvoke(() => OnEngineLost(ex));
 
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -125,8 +134,19 @@ public partial class MainWindow : Window
         encoder.Save(ms);
         ms.Position = 0;
         using var bmp = new System.Drawing.Bitmap(ms);
-        return System.Drawing.Icon.FromHandle(bmp.GetHicon());
+        // Icon.FromHandle does not own the HICON: clone it into a self-owned
+        // icon and free the native handle, otherwise every call leaks a GDI handle.
+        var hIcon = bmp.GetHicon();
+        try
+        {
+            using var temp = System.Drawing.Icon.FromHandle(hIcon);
+            return (System.Drawing.Icon)temp.Clone();
+        }
+        finally { DestroyIcon(hIcon); }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(System.IntPtr hIcon);
 
     private void ShowFromTray()
     {
@@ -242,6 +262,7 @@ public partial class MainWindow : Window
 
         _meterTimer.Stop();
         _vpilotWatchTimer.Stop();
+        _reconnectTimer.Stop();
         if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
         PersistSettings();
         _ducker.Dispose();
@@ -336,7 +357,8 @@ public partial class MainWindow : Window
             // Persist any in-flight settings before we restart.
             _settings.Save();
             // Velopack: apply the downloaded update on exit and relaunch.
-            App.PendingUpdateManager?.WaitExitThenApplyUpdates(App.PendingUpdateInfo);
+            if (App.PendingUpdateManager is { } mgr && App.PendingUpdateInfo is { } info)
+                mgr.WaitExitThenApplyUpdates(info.TargetFullRelease);
             System.Windows.Application.Current.Shutdown();
         }
         catch
@@ -615,8 +637,33 @@ public partial class MainWindow : Window
     }
 
     // ============== Start / Stop / Bypass ==============
+    private void OnEngineLost(Exception? ex)
+    {
+        if (!_engine.IsRunning) return;   // both capture + playback fire — handle once
+        StopEngine();
+        _reconnectAttempts = 0;
+        var t = Strings(_lang);
+        RouteInfoLabel.Text = t["engineLost"] + (ex is null ? "" : $"\n({Truncate(ex.Message, 60)})");
+        _reconnectTimer.Start();
+    }
+
+    private void ReconnectTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_engine.IsRunning) { _reconnectTimer.Stop(); return; }
+        _reconnectAttempts++;
+        if (StartEngine(showErrors: false))
+        {
+            _reconnectTimer.Stop();
+            return;
+        }
+        var t = Strings(_lang);
+        RouteInfoLabel.Text = $"{t["engineLost"]}\n{t["reconnecting"]} ({_reconnectAttempts})";
+    }
+
     private void StartStopButton_Click(object sender, RoutedEventArgs e)
     {
+        // A manual click always wins over the background reconnect.
+        _reconnectTimer.Stop();
         if (_engine.IsRunning) StopEngine();
         else StartEngine(showErrors: true);
     }
@@ -1030,6 +1077,8 @@ public partial class MainWindow : Window
         ["btnProcess"]         = "Process",
         ["panCenter"]          = "C",
         ["stoppedHint"]        = "Stopped. Pick a non-monitored source (an output that's not connected to your speakers).",
+        ["engineLost"]         = "Audio device lost (unplugged or asleep?).",
+        ["reconnecting"]       = "Reconnecting…",
         ["runCapturing"]       = "Capturing",
         ["runPlaying"]         = "Playing to",
         ["runLatency"]         = "Latency",
@@ -1100,6 +1149,8 @@ public partial class MainWindow : Window
         ["btnProcess"]         = "Aktiv",
         ["panCenter"]          = "M",
         ["stoppedHint"]        = "Gestoppt. Wähle eine ungenutzte Quelle (ein Ausgang, der nicht mit deinen Lautsprechern verbunden ist).",
+        ["engineLost"]         = "Audiogerät verloren (abgesteckt oder im Ruhezustand?).",
+        ["reconnecting"]       = "Verbinde neu…",
         ["runCapturing"]       = "Eingang",
         ["runPlaying"]         = "Ausgabe",
         ["runLatency"]         = "Latenz",

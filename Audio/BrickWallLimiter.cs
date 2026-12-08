@@ -2,161 +2,196 @@ using NAudio.Wave;
 
 namespace PilotEars.Audio;
 
-// Brick-wall limiter with optional look-ahead.
-// look-ahead = 0  → zero added latency, tiny overshoots possible on transients
-// look-ahead > 0  → delays signal by N ms; gain ramps DOWN before peak arrives
-//                    → no overshoot, no clicks, costs N ms latency
+// True-look-ahead brick-wall limiter.
+//
+// Per input frame the gain needed to keep that frame under the ceiling is
+// computed. That gain curve is then
+//   1. min-held over the look-ahead window   (so every sample in the window
+//                                             sees the deepest dip coming),
+//   2. release-smoothed upwards              (instant down, exponential up),
+//   3. box-averaged over the same window     (turns the step into a straight
+//                                             ramp that arrives EXACTLY when
+//                                             the peak leaves the delay line).
+// The audio is delayed by the look-ahead, so the gain is already down when a
+// peak reaches the output — no overshoot, no clicks. Mathematically the output
+// can't exceed the ceiling; a final hard clip only guards against float noise.
+//
+// Look-ahead 0 degenerates to an instant-attack limiter with zero latency.
+//
+// Bypass keeps the delay line running (gain = 1), so toggling A/B never shifts
+// the audio in time.
 public sealed class BrickWallLimiter : ISampleProvider
 {
     private readonly ISampleProvider _source;
     private readonly int _channels;
     private readonly int _sampleRate;
 
-    private float _envelope = 1f;
-    private float _releaseCoef;
+    private volatile float _ceilingLin;
+    private volatile float _releaseCoef;
     private float _releaseMs = 50f;
-    private float _ceilingLin;
+    private float _lastGain = 1f;
+    private long _clipCount;
 
-    // look-ahead state
-    private int _lookaheadSamples;
-    private float[] _delayBuf = Array.Empty<float>();
-    private float[] _gainBuf = Array.Empty<float>();
-    private int _writeIdx;
-    private int _bufLenFrames;
+    // All look-ahead state lives in ONE object that the UI thread replaces
+    // atomically; the audio thread snapshots it once per Read().
+    private sealed class State
+    {
+        public readonly int Window;          // L + 1 frames (gain window)
+        public readonly int Lookahead;       // L frames (audio delay)
+        public readonly float[] Delay;       // L * channels
+        public readonly float[] Box;         // ring of smoothed gains (box filter)
+        // Monotonic deque for the sliding-window minimum: (absolute frame
+        // position, target) pairs with increasing targets front → back.
+        public readonly long[] DqPos;
+        public readonly float[] DqVal;
+        public int DqHead, DqCount;
+        public long Pos;                     // frames processed
+        public double BoxSum;
+        public float Env = 1f;
+        public int SinceRecalc;
+
+        public State(int lookahead, int channels)
+        {
+            Window = lookahead + 1;
+            Lookahead = lookahead;
+            Delay = new float[Math.Max(1, lookahead) * channels];
+            Box = new float[Window];
+            DqPos = new long[Window];
+            DqVal = new float[Window];
+            Array.Fill(Box, 1f);
+            BoxSum = Window;
+        }
+    }
+
+    private volatile State _state;
 
     public WaveFormat WaveFormat => _source.WaveFormat;
-    public float CurrentReductionDb => 20f * MathF.Log10(MathF.Max(_envelope, 1e-6f));
     public bool Bypass { get; set; }
+    public float CurrentReductionDb => 20f * MathF.Log10(MathF.Max(_lastGain, 1e-6f));
+    public int LookaheadFrames => _state.Lookahead;
+    /// <summary>Samples that hit the safety clip (should stay 0).</summary>
+    public long ClipCount => Interlocked.Read(ref _clipCount);
 
     public float ReleaseMs
     {
         get => _releaseMs;
-        set { _releaseMs = value; RecalcRelease(); }
+        set
+        {
+            _releaseMs = Math.Max(1f, value);
+            _releaseCoef = 1f - MathF.Exp(-1f / (_sampleRate * _releaseMs / 1000f));
+        }
     }
 
-    public void SetCeilingDb(float db) => _ceilingLin = DbToLin(db);
+    public void SetCeilingDb(float db) => _ceilingLin = MathF.Pow(10f, db / 20f);
 
     public void SetLookaheadMs(float ms)
     {
-        int newSamples = Math.Max(0, (int)(_sampleRate * ms / 1000f));
-        if (newSamples == _lookaheadSamples) return;
-
-        // Build new buffers off to the side, then swap references atomically.
-        // Audio thread takes local snapshots in Read() — if it's mid-iteration
-        // during this swap, it continues safely on the old arrays.
-        int newBufLen = Math.Max(1, newSamples + 1);
-        var newDelay = new float[newBufLen * _channels];
-        var newGain = new float[newBufLen];
-        for (int i = 0; i < newGain.Length; i++) newGain[i] = 1f;
-
-        _lookaheadSamples = newSamples;
-        _bufLenFrames = newBufLen;
-        _delayBuf = newDelay;
-        _gainBuf = newGain;
-        _writeIdx = 0;
-        _envelope = 1f;
+        int frames = Math.Max(0, (int)(_sampleRate * ms / 1000f));
+        if (_state is not null && frames == _state.Window - 1) return;
+        _state = new State(frames, _channels);
     }
 
-    public BrickWallLimiter(ISampleProvider source, float ceilingDb = -1f, float lookaheadMs = 5f)
+    public BrickWallLimiter(ISampleProvider source, float ceilingDb = -1f, float lookaheadMs = 5f, float releaseMs = 50f)
     {
         _source = source;
         _channels = source.WaveFormat.Channels;
         _sampleRate = source.WaveFormat.SampleRate;
-        _ceilingLin = DbToLin(ceilingDb);
-        RecalcRelease();
-        SetLookaheadMs(lookaheadMs);
+        SetCeilingDb(ceilingDb);
+        ReleaseMs = releaseMs;
+        _state = new State(Math.Max(0, (int)(_sampleRate * lookaheadMs / 1000f)), _channels);
     }
 
-    private void RecalcRelease()
+    public int Read(Span<float> buffer)
     {
-        _releaseCoef = MathF.Exp(-1f / (_sampleRate * _releaseMs / 1000f));
-    }
-
-    public int Read(float[] buffer, int offset, int count)
-    {
-        int read = _source.Read(buffer, offset, count);
-        if (Bypass) return read;
+        int read = _source.Read(buffer);
         int frames = read / _channels;
+        var st = _state;
+        int ch = _channels;
+        int win = st.Window;
         float ceiling = _ceilingLin;
+        float relCoef = _releaseCoef;
+        bool bypass = Bypass;
+        float gain = 1f;
+        long clips = 0;
 
-        // Snapshot mutable state ONCE. If SetLookaheadMs swaps these refs mid-read,
-        // we keep using the old (still-valid) arrays — no IndexOutOfRange races.
-        var delayBuf = _delayBuf;
-        var gainBuf = _gainBuf;
-        var bufLen = _bufLenFrames;
-        var lookahead = _lookaheadSamples;
-        var writeIdx = _writeIdx;
-        var env = _envelope;
-        var releaseCoef = _releaseCoef;
-
-        if (lookahead == 0)
-        {
-            // fast path: no look-ahead, instant attack
-            for (int f = 0; f < frames; f++)
-            {
-                int idx = offset + f * _channels;
-                float peak = 0f;
-                for (int c = 0; c < _channels; c++)
-                {
-                    float a = MathF.Abs(buffer[idx + c]);
-                    if (a > peak) peak = a;
-                }
-                float target = peak > ceiling ? ceiling / peak : 1f;
-                if (target < env) env = target;
-                else env = 1f - (1f - env) * releaseCoef;
-
-                for (int c = 0; c < _channels; c++)
-                {
-                    float s = buffer[idx + c] * env;
-                    if (s > ceiling) s = ceiling; else if (s < -ceiling) s = -ceiling;
-                    buffer[idx + c] = s;
-                }
-            }
-            _envelope = env;
-            return read;
-        }
-
-        // look-ahead path: write incoming sample to ring, read out delayed sample
         for (int f = 0; f < frames; f++)
         {
-            int srcIdx = offset + f * _channels;
+            int bi = f * ch;
+            int slot = (int)(st.Pos % win);
 
+            // 1. raw target for the incoming frame
             float peak = 0f;
-            for (int c = 0; c < _channels; c++)
+            for (int c = 0; c < ch; c++)
             {
-                float a = MathF.Abs(buffer[srcIdx + c]);
+                float a = MathF.Abs(buffer[bi + c]);
                 if (a > peak) peak = a;
             }
-            float targetGain = peak > ceiling ? ceiling / peak : 1f;
+            float target = peak > ceiling ? ceiling / peak : 1f;
 
-            int wFrame = writeIdx;
-            int wSampIdx = wFrame * _channels;
-            for (int c = 0; c < _channels; c++)
-                delayBuf[wSampIdx + c] = buffer[srcIdx + c];
-            gainBuf[wFrame] = targetGain;
-
-            writeIdx = (wFrame + 1) % bufLen;
-
-            int rFrame = writeIdx; // oldest slot after advancing
-            int rSampIdx = rFrame * _channels;
-
-            float upcomingTarget = MathF.Min(gainBuf[wFrame], gainBuf[rFrame]);
-
-            if (upcomingTarget < env) env = upcomingTarget;
-            else env = 1f - (1f - env) * releaseCoef;
-
-            for (int c = 0; c < _channels; c++)
+            // 2. min-hold over the last `win` frames (monotonic deque, O(1) amortised)
+            long pos = st.Pos;
+            while (st.DqCount > 0 && st.DqPos[st.DqHead] <= pos - win)
             {
-                float s = delayBuf[rSampIdx + c] * env;
-                if (s > ceiling) s = ceiling; else if (s < -ceiling) s = -ceiling;
-                buffer[srcIdx + c] = s;
+                st.DqHead = (st.DqHead + 1) % win;
+                st.DqCount--;
             }
+            while (st.DqCount > 0 && st.DqVal[(st.DqHead + st.DqCount - 1) % win] >= target)
+                st.DqCount--;
+            int back = (st.DqHead + st.DqCount) % win;
+            st.DqPos[back] = pos;
+            st.DqVal[back] = target;
+            st.DqCount++;
+            float held = st.DqVal[st.DqHead];
+
+            // 3. release smoothing: instant down, exponential up
+            float env = st.Env;
+            env = held < env ? held : env + (held - env) * relCoef;
+            st.Env = env;
+
+            // 4. box filter over the window
+            st.BoxSum += env - st.Box[slot];
+            st.Box[slot] = env;
+            if (++st.SinceRecalc >= 8192)
+            {
+                // kill accumulated floating-point drift in the running sum
+                double s = 0; for (int i = 0; i < win; i++) s += st.Box[i];
+                st.BoxSum = s; st.SinceRecalc = 0;
+            }
+            gain = (float)(st.BoxSum / win);
+
+            // 5. swap the new frame into the L-frame delay line, emit the frame
+            //    from L frames ago — whose peak is inside the gain window [n-L, n].
+            int la = st.Lookahead;
+            int di = la == 0 ? 0 : (int)(pos % la) * ch;
+            for (int c = 0; c < ch; c++)
+            {
+                float delayed;
+                if (la == 0) delayed = buffer[bi + c];
+                else
+                {
+                    delayed = st.Delay[di + c];
+                    st.Delay[di + c] = buffer[bi + c];
+                }
+                float s = bypass ? delayed : delayed * gain;
+                if (!bypass)
+                {
+                    // When the gain is exactly what a peak needs, the result can land
+                    // one float ulp above the ceiling — clamp that silently; only a
+                    // real overshoot counts as a clip.
+                    float a = MathF.Abs(s);
+                    if (a > ceiling)
+                    {
+                        if (a > ceiling * 1.00001f) clips++;
+                        s = s > 0 ? ceiling : -ceiling;
+                    }
+                }
+                buffer[bi + c] = s;
+            }
+            st.Pos++;
         }
 
-        _writeIdx = writeIdx;
-        _envelope = env;
+        _lastGain = bypass ? 1f : gain;
+        if (clips > 0) Interlocked.Add(ref _clipCount, clips);
         return read;
     }
-
-    private static float DbToLin(float db) => MathF.Pow(10f, db / 20f);
 }

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -11,15 +11,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="NAudio" Version="2.2.1" />
-    <PackageReference Include="Velopack" Version="0.0.1298" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
   <!-- Exclude the one-shot IconGen tool from the main app build. -->
   <ItemGroup>
-    <Compile Remove="tools\**" />
-    <Page Remove="tools\**" />
-    <None Remove="tools\**" />
+    <Compile Remove="tools\**;tests\**" />
+    <Page Remove="tools\**;tests\**" />
+    <None Remove="tools\**;tests\**" />
   </ItemGroup>
 
 </Project>

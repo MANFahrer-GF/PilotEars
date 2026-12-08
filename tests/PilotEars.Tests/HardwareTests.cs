@@ -1,0 +1,224 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using PilotEars.Audio;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace PilotEars.Tests;
+
+/// <summary>Runs only with PILOTEARS_HW=1 — these tests play (quiet) audio on real devices.</summary>
+public sealed class HardwareFactAttribute : FactAttribute
+{
+    public HardwareFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("PILOTEARS_HW") != "1")
+            Skip = "Hardware test — set PILOTEARS_HW=1 (plays quiet test tones on real devices).";
+    }
+}
+
+// Never in parallel with anything: the CPU-heavy simulation tests running at the
+// same time could starve the 30 ms real-time path and cause device-level dropouts.
+[CollectionDefinition("hardware", DisableParallelization = true)]
+public sealed class HardwareCollection { }
+
+[Collection("hardware")]
+public class HardwareTests
+{
+    private readonly ITestOutputHelper _log;
+    public HardwareTests(ITestOutputHelper log) => _log = log;
+
+    // Device names can be overridden per machine.
+    private static string Env(string name, string fallback) => Environment.GetEnvironmentVariable(name) ?? fallback;
+    private static readonly string SourceName = Env("PILOTEARS_HW_SOURCE", "Realtek Digital Output");
+
+    private static MMDevice FindRender(string nameFragment)
+    {
+        var en = new MMDeviceEnumerator();
+        return en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+                 .FirstOrDefault(d => d.FriendlyName.Contains(nameFragment, StringComparison.OrdinalIgnoreCase))
+               ?? throw new InvalidOperationException($"No active render device matching '{nameFragment}'.");
+    }
+
+    private static WaveFormat MixFormat(MMDevice d)
+    {
+        using var c = d.CreateAudioClient();
+        return c.MixFormat;
+    }
+
+    /// <summary>Plays a sine on a device (like vPilot would) via the new WasapiPlayer.</summary>
+    private static WasapiPlayer PlayTone(MMDevice device, double freq, float rmsDb, out WaveFormat fmt)
+    {
+        fmt = MixFormat(device);
+        int ch = fmt.Channels, rate = fmt.SampleRate;
+        float amp = Signal.Lin(rmsDb) * MathF.Sqrt(2);
+        var src = new FuncSource(rate, ch, (n, _) => amp * MathF.Sin((float)(2 * Math.PI * freq * n / rate)));
+        var player = new WasapiPlayerBuilder().WithDevice(device).WithSharedMode().WithEventSync().WithLatency(40).Build();
+        player.Init(new FloatWaveProvider(src, fmt));
+        player.Play();
+        return player;
+    }
+
+    /// <summary>Records what a render device plays (loopback), channel 0, as float.</summary>
+    private sealed class LoopbackProbe : IDisposable
+    {
+        private readonly WasapiRecorder _rec;
+        private readonly List<float> _samples = new();
+        private readonly int _channels;
+        public int SampleRate { get; }
+        public int Discontinuities;   // the measurement recording itself glitched
+        public LoopbackProbe(MMDevice device)
+        {
+            _rec = new WasapiRecorderBuilder().WithDevice(device).WithLoopbackCapture().WithSharedMode().Build();
+            var f = _rec.WaveFormat;
+            _channels = f.Channels;
+            SampleRate = f.SampleRate;
+            _samples.Capacity = SampleRate * 30;   // no reallocation → the probe makes no garbage itself
+            if (f.BlockAlign != 4 * f.Channels) throw new NotSupportedException($"probe expects float32, got {f}");
+            _rec.DataAvailable += (buf, flags, _, _) =>
+            {
+                var floats = MemoryMarshal.Cast<byte, float>(buf);
+                bool silent = (flags & AudioClientBufferFlags.Silent) != 0;
+                if ((flags & AudioClientBufferFlags.DataDiscontinuity) != 0 && _samples.Count > 0) Interlocked.Increment(ref Discontinuities);
+                lock (_samples)
+                    for (int i = 0; i < floats.Length; i += _channels)
+                        _samples.Add(silent ? 0f : floats[i]);
+            };
+            _rec.StartRecording();
+        }
+        public float[] Take() { lock (_samples) return _samples.ToArray(); }
+        public void Dispose() { try { _rec.StopRecording(); } catch { } _rec.Dispose(); }
+    }
+
+    [HardwareFact]
+    public void End_to_end_source_to_hdmi() => EndToEnd(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+
+    [HardwareFact]
+    public void End_to_end_to_44k1_7_1_headset() => EndToEnd(Env("PILOTEARS_HW_OUTPUT2", "G733"));
+
+    private void EndToEnd(string outputName)
+    {
+        var source = FindRender(SourceName);
+        var output = FindRender(outputName);
+        _log.WriteLine($"source: {source.FriendlyName} ({MixFormat(source)})");
+        _log.WriteLine($"output: {output.FriendlyName} ({MixFormat(output)})");
+
+        using var engine = new AudioEngine();
+        Exception? lost = null;
+        engine.UnexpectedlyStopped += e => lost = e ?? new Exception("stopped");
+        engine.NormalizerTargetDb = -18f;
+        engine.LimiterCeilingDb = -1f;
+        engine.LimiterLookaheadMs = 5f;
+        engine.Start(source, output, 30);
+
+        using var probe = new LoopbackProbe(output);
+        using var tone = PlayTone(source, 1000, -30f, out _);     // a quiet pilot at -30 dB RMS
+        var gcPause0 = GC.GetTotalPauseDuration(); int gc2 = GC.CollectionCount(2), gc0 = GC.CollectionCount(0);
+        var sw = Stopwatch.StartNew();
+        double maxPpm = 0, maxGap = 0;
+        while (sw.Elapsed < TimeSpan.FromSeconds(12))
+        {
+            Thread.Sleep(250);
+            maxPpm = Math.Max(maxPpm, Math.Abs(engine.Bridge?.DriftCorrectionPpm ?? 0));
+            if (sw.Elapsed > TimeSpan.FromSeconds(1)) maxGap = Math.Max(maxGap, engine.Bridge?.TakeMaxInputGapMs() ?? 0); else engine.Bridge?.TakeMaxInputGapMs();
+        }
+        var bridge = engine.Bridge!;
+        var limiter = engine.Limiter!;
+        _log.WriteLine($"engine: in {engine.InputFormatDescription} → out {engine.OutputFormatDescription}, " +
+                       $"latency ≈ {engine.EstimatedLatencyMs:F0} ms");
+        _log.WriteLine($"bridge: buffered {bridge.AverageBufferedMs:F1} ms (target {bridge.TargetMs:F1}), " +
+                       $"drift {bridge.DriftCorrectionPpm:F0} ppm, underruns {bridge.Underruns}, " +
+                       $"resyncs {bridge.Resyncs}, drops {bridge.OverflowDrops}, longest input pause {maxGap:F0} ms; AGC {engine.CurrentAgcGainDb:F1} dB; clips {limiter.ClipCount}");
+
+        _log.WriteLine($"GC during run: pause {(GC.GetTotalPauseDuration() - gcPause0).TotalMilliseconds:F1} ms, gen0 {GC.CollectionCount(0) - gc0}, gen2 {GC.CollectionCount(2) - gc2}, server={System.Runtime.GCSettings.IsServerGC}, mode={System.Runtime.GCSettings.LatencyMode}");
+        tone.Stop();
+        var rec = probe.Take();
+        engine.Stop();
+
+        Assert.Null(lost);
+        // analyse the last 5 s of what arrived at the output device
+        int rate = probe.SampleRate;
+        Assert.True(rec.Length > rate * 8, $"only {rec.Length} samples recorded");
+        var tail = rec.AsSpan(rec.Length - rate * 6, rate * 5);
+        double f = Signal.Frequency(tail, rate);
+        double rmsDb = Signal.Db(Signal.Rms(tail));
+        double snr = BestSnr(tail.Slice(0, rate / 4), f, rate);
+        int gap = Signal.LongestSilentRun(tail);
+        _log.WriteLine($"output: f={f:F2} Hz, rms={rmsDb:F1} dBFS (expect ≈ -21 = -18 target, -3 dB center pan), " +
+                       $"SNR={snr:F1} dB, longest silent run={gap} samples, probe glitches={probe.Discontinuities}");
+
+        Assert.InRange(f, 999.0, 1001.0);                  // right pitch → resampling/drift OK
+        Assert.InRange(rmsDb, -23.5, -18.5);               // AGC brought -30 dB up to target
+        Assert.True(snr > 40, $"SNR {snr:F1} dB");
+        Assert.True(gap <= 3 || probe.Discontinuities > 0, $"dropout of {gap} samples in the output (probe recorded cleanly)");
+        Assert.True(bridge.Underruns <= 2, $"underruns {bridge.Underruns}");
+        Assert.Equal(0, bridge.Resyncs);
+        Assert.Equal(0, limiter.ClipCount);
+    }
+
+    [HardwareFact]
+    public async Task Ducking_restores_the_exact_volume_after_many_transmissions()
+    {
+        // This test process plays the role of "Discord": it plays a tone on a
+        // silent device and lets the ducker match its own process name. Real
+        // Discord is explicitly NOT matched.
+        var device = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        DuckRestoreJournal.FilePath = Path.Combine(Path.GetTempPath(), $"pilotears-journal-{Guid.NewGuid():N}.json");
+
+        using var tone = PlayTone(device, 440, -40f, out _);
+        await Task.Delay(500);
+        var session = tone.SessionVolume;
+        session.Volume = 0.8f;
+        try {
+
+        float trigger = 0f;
+        using var ducker = new DiscordDucker(() => trigger)
+        {
+            ProcessNameMatches = Array.Empty<string>(),
+            ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
+            LastDiscordDeviceId = device.ID,
+            DuckAmount = 0.6f,
+            AttackMs = 30,
+            ReleaseMs = 200,
+            MinHoldMs = 100,
+            TriggerThreshold = 0.02f,
+        };
+        ducker.Start();
+        await Task.Delay(1500);   // first scan
+        _log.WriteLine($"own sessions matched on device: {ducker.LastDiscordSessionCount}");
+        Assert.True(ducker.LastDiscordSessionCount > 0,$"own session not found; seen: {ducker.LastSeenProcessNames}");
+
+        for (int cycle = 0; cycle < 10; cycle++)
+        {
+            trigger = 1f;                       // "ATC talking"
+            await Task.Delay(700);
+            float ducked = session.Volume;
+            if (cycle == 0)
+                Assert.True(File.Exists(DuckRestoreJournal.FilePath), "crash journal not written while ducked");
+            trigger = 0f;                       // transmission over
+            await Task.Delay(1500);
+            float restored = session.Volume;
+            _log.WriteLine($"cycle {cycle}: ducked {ducked:F3}, restored {restored:F4}");
+            Assert.InRange(ducked, 0.8f * 0.4f - 0.03f, 0.8f * 0.4f + 0.03f);
+            Assert.Equal(0.8f, restored, 3);
+        }
+
+        ducker.Stop();
+        Assert.Equal(0.8f, session.Volume, 3);
+        Assert.False(File.Exists(DuckRestoreJournal.FilePath), "journal left behind after clean stop");
+        }
+        finally { session.Volume = 1f; }   // the engine tests share this process's session
+    }
+
+    // Fit the sine at the best frequency near the estimate. A 0.01 Hz estimation
+    // error alone would otherwise cap the measurable SNR at about 30 dB.
+    private static double BestSnr(ReadOnlySpan<float> x, double f0, int rate)
+    {
+        double best = double.MinValue;
+        for (double f = f0 - 0.1; f <= f0 + 0.1; f += 0.005)
+            best = Math.Max(best, Signal.SineSnrDb(x, f, rate));
+        return best;
+    }
+}

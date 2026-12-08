@@ -37,32 +37,42 @@ public sealed class Settings
     // Start the app already minimized (useful with AutoStartWithWindows).
     public bool StartMinimized { get; set; } = false;
 
-    private static string FilePath =>
+    public static string FilePath { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                      "PilotEars", "settings.json");
 
+    private static string BackupPath => FilePath + ".bak";
+
+    // Falls back to the last good copy if the file is missing or damaged, so a
+    // crash or power cut during saving never costs the user their presets.
     public static Settings Load()
     {
-        try
+        foreach (var path in new[] { FilePath, BackupPath })
         {
-            if (File.Exists(FilePath))
+            try
             {
-                var json = File.ReadAllText(FilePath);
-                return JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
+                if (!File.Exists(path)) continue;
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));
+                if (s is not null) return s;
             }
+            catch { /* damaged — try the backup */ }
         }
-        catch { }
         return new Settings();
     }
 
+    // Atomic: write a temp file, then swap it in, keeping the previous file as .bak.
     public void Save()
     {
         try
         {
-            var dir = Path.GetDirectoryName(FilePath)!;
-            Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(FilePath, json);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            if (File.Exists(FilePath))
+                File.Replace(tmp, FilePath, BackupPath, ignoreMetadataErrors: true);
+            else
+                File.Move(tmp, FilePath);
         }
         catch { }
     }

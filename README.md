@@ -41,7 +41,7 @@ Der **„?"-Knopf** in der App öffnet einen ausführlichen Help-Dialog in DE/EN
 ### Voraussetzungen
 
 - Windows 10 / 11
-- [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 - vPilot oder xPilot
 - Zwei verschiedene Audio-Render-Geräte
 
@@ -53,7 +53,7 @@ dotnet build -c Release
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
 ```
 
-Output: `bin/Release/net8.0-windows/win-x64/publish/PilotEars.exe`
+Output: `bin/Release/net10.0-windows/win-x64/publish/PilotEars.exe`
 
 ### Warum es das gibt
 
@@ -100,7 +100,7 @@ The `?` button in the app opens a detailed help dialog in DE/EN.
 ### Requirements
 
 - Windows 10 / 11
-- [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 - vPilot or xPilot
 - Two distinct audio render devices
 
@@ -112,7 +112,7 @@ dotnet build -c Release
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
 ```
 
-Output: `bin/Release/net8.0-windows/win-x64/publish/PilotEars.exe`
+Output: `bin/Release/net10.0-windows/win-x64/publish/PilotEars.exe`
 
 ### Why this exists
 
