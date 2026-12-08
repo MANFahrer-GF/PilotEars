@@ -42,6 +42,8 @@ public sealed class PilotEarsController : IDisposable
     private volatile bool _disposed;
     private int _runId;            // +1 per successful start: stale device-loss events are ignored
     private bool _duckerForTest;   // ducker loop started only for testDucking (engine off)
+    private readonly IAutoStart _autoStart;
+    private readonly SemaphoreSlim _toneLock = new(1, 1);
 
     /// <summary>Raised whenever <see cref="Status"/> changes.</summary>
     public event Action<ControllerStatus>? StatusChanged;
@@ -52,8 +54,10 @@ public sealed class PilotEarsController : IDisposable
 
     /// <param name="settingsPath">Default: the user's settings.json.</param>
     /// <param name="vpilotProbe">"Is vPilot/xPilot running?" — replaceable for tests.</param>
-    public PilotEarsController(string? settingsPath = null, Func<bool>? vpilotProbe = null)
+    /// <param name="autoStart">"Start with Windows" switch. Default: the user's Run key; tests pass a fake.</param>
+    public PilotEarsController(string? settingsPath = null, Func<bool>? vpilotProbe = null, IAutoStart? autoStart = null)
     {
+        _autoStart = autoStart ?? new RegistryAutoStart();
         _settingsPath = settingsPath ?? Settings.FilePath;
         _cfg = Settings.Load(_settingsPath);
         _cfg.CustomPresets ??= new();   // a hand-edited file may say null
@@ -217,8 +221,42 @@ public sealed class PilotEarsController : IDisposable
         ReplaceConfig(old => { var next = old.Clone(); edit(next); return next; }, source, saveNow);
 
     /// <summary>Pipe form: replaces the given fields (camelCase names, as in getConfig).</summary>
-    public Settings SetConfig(JsonObject patch, object? source = null) =>
-        ReplaceConfig(old => ConfigRules.Merge(old, patch), source, saveNow: true);
+    /// <remarks>
+    /// "startWithWindows" is not stored in settings.json: Windows' Run key is the
+    /// truth. It is set only after every other field passed validation, and the
+    /// other fields only after it was set: a refused patch changes nothing.
+    /// </remarks>
+    public Settings SetConfig(JsonObject patch, object? source = null) => _worker.Invoke(() =>
+    {
+        ThrowIfDisposed();
+        var rest = (JsonObject)patch.DeepClone();
+        bool? startWithWindows = null;
+        var key = rest.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, ConfigRules.StartWithWindows, StringComparison.OrdinalIgnoreCase));
+        if (key is not null)
+        {
+            startWithWindows = rest[key]?.GetValueKind() switch
+            {
+                System.Text.Json.JsonValueKind.True => true,
+                System.Text.Json.JsonValueKind.False => false,
+                _ => throw new ControllerException(ErrorCodes.InvalidValue, "startWithWindows must be true or false"),
+            };
+            rest.Remove(key);
+        }
+
+        // dry run first (same thread, nothing can change in between)
+        ConfigRules.Validate(_cfg, ConfigRules.Merge(_cfg, rest), DeviceExists);
+        if (startWithWindows is { } on && on != _autoStart.IsEnabled && !_autoStart.SetEnabled(on))
+            throw new ControllerException(ErrorCodes.Internal, "Windows refused to change the autostart entry");
+        return ReplaceConfig(old => ConfigRules.Merge(old, rest), source, saveNow: true);
+    });
+
+    /// <summary>"Start with Windows": PilotEars' own entry in the user's Run key.</summary>
+    public bool StartWithWindows => _autoStart.IsEnabled;
+
+    /// <summary>Switches "start with Windows"; raises <see cref="ConfigChanged"/> so every client shows it.</summary>
+    /// <exception cref="ControllerException">internal_error when Windows refused the change</exception>
+    public void SetStartWithWindows(bool on, object? source = null) =>
+        SetConfig(new JsonObject { [ConfigRules.StartWithWindows] = on }, source);
 
     private Settings ReplaceConfig(Func<Settings, Settings> make, object? source, bool saveNow, Action? beforePublish = null) => _worker.Invoke(() =>
     {
@@ -391,6 +429,40 @@ public sealed class PilotEarsController : IDisposable
                 _duckerForTest = false;
             });
         }
+    }
+
+    /// <summary>
+    /// The setup chime on the saved output device (the same as the window's
+    /// "Test tone" button). Plays alongside a running engine; a second request
+    /// while one is playing waits for it.
+    /// </summary>
+    /// <returns>Id of the device it played on.</returns>
+    /// <exception cref="ControllerException">no_devices, device_not_found, start_failed</exception>
+    public async Task<string> PlayTestToneAsync()
+    {
+        var (id, dev) = _worker.Invoke(() =>
+        {
+            ThrowIfDisposed();
+            var outId = _cfg.OutputDeviceId;
+            if (string.IsNullOrEmpty(outId)) throw new ControllerException(ErrorCodes.NoDevices, "no output device chosen");
+            var d = ResolveDevice(outId) ?? throw new ControllerException(ErrorCodes.DeviceNotFound, "output device not found");
+            return (outId, d);
+        });
+        await _toneLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await TestTone.PlayAsync(dev).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not ControllerException)
+        {
+            throw new ControllerException(ErrorCodes.StartFailed, "test tone failed: " + ex.Message, ex);
+        }
+        finally
+        {
+            _toneLock.Release();
+            dev.Dispose();
+        }
+        return id;
     }
 
     // ═══════════════════════════ devices ═══════════════════════════

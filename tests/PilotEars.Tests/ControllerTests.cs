@@ -8,6 +8,20 @@ using Xunit;
 
 namespace PilotEars.Tests;
 
+/// <summary>Stands in for the Run key: tests never touch the real autostart.</summary>
+internal sealed class FakeAutoStart : IAutoStart
+{
+    public bool IsEnabled { get; set; }
+    public bool Refuse { get; set; }
+    public int Writes { get; private set; }
+    public bool SetEnabled(bool enable)
+    {
+        Writes++;
+        if (!Refuse) IsEnabled = enable;
+        return IsEnabled == enable;
+    }
+}
+
 /// <summary>The controller without any window: what AeroACARS and the window rely on.</summary>
 public class ControllerTests : IDisposable
 {
@@ -21,11 +35,13 @@ public class ControllerTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { }
     }
 
+    private readonly FakeAutoStart _autoStart = new();
+
     private PilotEarsController Create(Settings? initial = null)
     {
         // ducking off: a test must never touch the real Discord volume
         (initial ?? new Settings { DuckEnabled = false }).Save(SettingsPath);
-        return new PilotEarsController(SettingsPath, vpilotProbe: () => false);
+        return new PilotEarsController(SettingsPath, vpilotProbe: () => false, autoStart: _autoStart);
     }
 
     private static string Code(Action a) => Assert.Throws<ControllerException>(a).Code;
@@ -196,7 +212,7 @@ public class ControllerTests : IDisposable
     public void Switching_auto_start_on_while_vpilot_runs_tries_to_start()
     {
         (new Settings { DuckEnabled = false }).Save(SettingsPath);
-        using var ctl = new PilotEarsController(SettingsPath, vpilotProbe: () => true);
+        using var ctl = new PilotEarsController(SettingsPath, vpilotProbe: () => true, autoStart: _autoStart);
         Thread.Sleep(2500);                       // vPilot seen, option off: nothing happens
         Assert.Null(ctl.Status.LastError);
         ctl.UpdateConfig(s => s.AutoEngageOnVPilot = true);
@@ -204,6 +220,62 @@ public class ControllerTests : IDisposable
         while (ctl.Status.LastError is null && sw.ElapsedMilliseconds < 5000) Thread.Sleep(50);
         Assert.Equal(ErrorCodes.NoDevices, ctl.Status.LastError?.Code);   // it tried (no devices chosen)
         Assert.True(ctl.Status.VPilotDetected);
+    }
+
+    [Fact]
+    public void Start_with_windows_is_switched_through_setConfig_and_never_saved_to_the_file()
+    {
+        using var ctl = Create();
+        var seen = new List<object?>();
+        ctl.ConfigChanged += (_, src) => seen.Add(src);
+
+        ctl.SetConfig(new JsonObject { ["StartWithWindows"] = true, ["pan"] = 0.25 }, "pipe");
+        Assert.True(_autoStart.IsEnabled);
+        Assert.True(ctl.StartWithWindows);
+        Assert.Equal(0.25f, ctl.Config.Pan);
+        Assert.Equal(new object?[] { "pipe" }, seen);
+        Assert.DoesNotContain("startWithWindows", File.ReadAllText(SettingsPath), StringComparison.OrdinalIgnoreCase);
+
+        int writes = _autoStart.Writes;
+        ctl.SetConfig(new JsonObject { ["startWithWindows"] = true });   // already on: no write
+        Assert.Equal(writes, _autoStart.Writes);
+        ctl.SetStartWithWindows(false);
+        Assert.False(_autoStart.IsEnabled);
+    }
+
+    [Fact]
+    public void A_refused_start_with_windows_patch_changes_nothing()
+    {
+        using var ctl = Create();
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["startWithWindows"] = "yes" })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["startWithWindows"] = null })));
+        // another field is invalid: the autostart entry is not touched either
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["startWithWindows"] = true, ["pan"] = 5 })));
+        Assert.Equal(0, _autoStart.Writes);
+
+        // Windows refuses: the other fields stay as they were
+        _autoStart.Refuse = true;
+        Assert.Equal(ErrorCodes.Internal, Code(() => ctl.SetConfig(new JsonObject { ["startWithWindows"] = true, ["pan"] = 0.5 })));
+        Assert.False(ctl.StartWithWindows);
+        Assert.Equal(0f, ctl.Config.Pan);
+    }
+
+    [Fact]
+    public async Task Test_tone_needs_a_saved_output_device()
+    {
+        using (var ctl = Create())
+            Assert.Equal(ErrorCodes.NoDevices, (await Assert.ThrowsAsync<ControllerException>(ctl.PlayTestToneAsync)).Code);
+        using (var ctl = Create(new Settings { DuckEnabled = false, OutputDeviceId = "gone" }))
+            Assert.Equal(ErrorCodes.DeviceNotFound, (await Assert.ThrowsAsync<ControllerException>(ctl.PlayTestToneAsync)).Code);
+    }
+
+    [Fact]
+    public void Bypass_stays_off_while_the_engine_is_off()
+    {
+        using var ctl = Create();
+        ctl.Bypass = true;
+        Assert.False(ctl.Bypass);
+        Assert.False(ctl.Status.Bypass);
     }
 
     [Fact]
@@ -235,6 +307,7 @@ public class PipeServerTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "pilotears-pipe-" + Guid.NewGuid().ToString("N"));
     private readonly string _pipeName = "PilotEars.test." + Guid.NewGuid().ToString("N");
+    private readonly FakeAutoStart _autoStart = new();
     private readonly PilotEarsController _ctl;
     private readonly PipeServer _server;
 
@@ -243,7 +316,7 @@ public class PipeServerTests : IDisposable
         Directory.CreateDirectory(_dir);
         var path = Path.Combine(_dir, "settings.json");
         new Settings { DuckEnabled = false }.Save(path);
-        _ctl = new PilotEarsController(path, vpilotProbe: () => false);
+        _ctl = new PilotEarsController(path, vpilotProbe: () => false, autoStart: _autoStart);
         _server = new PipeServer(_ctl, "test", _pipeName);
         _server.Start();
     }
@@ -427,7 +500,7 @@ public class PipeServerTests : IDisposable
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "settings.json");
         new Settings { DuckEnabled = false, NormalizerTargetDb = -25 }.Save(path);
-        using var otherCtl = new PilotEarsController(path, vpilotProbe: () => false);
+        using var otherCtl = new PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
         using var intruder = new PipeServer(otherCtl, "intruder", _pipeName);
         intruder.Start();
         await Task.Delay(300);
@@ -437,6 +510,43 @@ public class PipeServerTests : IDisposable
             var r = await c.Call("hello");
             Assert.Equal("test", r["result"]!["appVersion"]!.GetValue<string>());
         }
+    }
+
+    [Fact]
+    public async Task Config_carries_start_with_windows_and_sets_it()
+    {
+        using var c = new TestClient(_pipeName);
+        var cfg = await c.Call("getConfig");
+        Assert.False(cfg["result"]!["startWithWindows"]!.GetValue<bool>());
+
+        var set = await c.Call("setConfig", new JsonObject { ["startWithWindows"] = true });
+        Assert.True(set["ok"]!.GetValue<bool>());
+        Assert.True(set["result"]!["startWithWindows"]!.GetValue<bool>());
+        Assert.True(_autoStart.IsEnabled);
+
+        var preset = await c.Call("applyPreset", new JsonObject { ["name"] = "VATSIM" });
+        Assert.True(preset["result"]!["startWithWindows"]!.GetValue<bool>());
+
+        var bad = await c.Call("setConfig", new JsonObject { ["startWithWindows"] = 1 });
+        Assert.Equal(ErrorCodes.InvalidValue, ErrorCode(bad));
+    }
+
+    [Fact]
+    public async Task SetBypass_checks_its_argument_and_stays_off_while_stopped()
+    {
+        using var c = new TestClient(_pipeName);
+        Assert.Equal(ErrorCodes.InvalidValue, ErrorCode(await c.Call("setBypass")));
+        Assert.Equal(ErrorCodes.InvalidValue, ErrorCode(await c.Call("setBypass", new JsonObject { ["on"] = "true" })));
+        var r = await c.Call("setBypass", new JsonObject { ["on"] = true });
+        Assert.True(r["ok"]!.GetValue<bool>());
+        Assert.False(r["result"]!["bypass"]!.GetValue<bool>());   // engine off: nothing to compare
+    }
+
+    [Fact]
+    public async Task PlayTestTone_without_output_device_says_no_devices()
+    {
+        using var c = new TestClient(_pipeName);
+        Assert.Equal(ErrorCodes.NoDevices, ErrorCode(await c.Call("playTestTone")));
     }
 
     [Fact]

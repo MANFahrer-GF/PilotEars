@@ -18,6 +18,9 @@ public static class ConfigRules
     public static JsonObject ToJson(Settings s) => JsonSerializer.SerializeToNode(s, Json)!.AsObject();
 
     /// <summary>Current settings with the fields of <paramref name="patch"/> replaced.</summary>
+    /// <summary>Config field that lives in Windows' Run key, not in settings.json.</summary>
+    public const string StartWithWindows = "startWithWindows";
+
     public static Settings Merge(Settings current, JsonObject patch)
     {
         var obj = ToJson(current);

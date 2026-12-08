@@ -151,8 +151,10 @@ Andere Programme (z. B. AeroACARS) können PilotEars fernsteuern. · Other progr
 | `getStatus` | – | Status (unten · below) |
 | `getDevices` | – | `{"render":[{"id","name","isDefault"}]}` |
 | `start` / `stop` | – | Status |
-| `getConfig` | – | alle Einstellungen · all settings (camelCase, wie · like `settings.json`) |
+| `getConfig` | – | alle Einstellungen · all settings (camelCase, wie · like `settings.json`) + `startWithWindows` |
 | `setConfig` | Teilmenge der Felder · any subset of the fields | neue Config, sofort gespeichert · new config, saved |
+| `setBypass` | `{"on":true}` | Status (A/B: Original hören, nur bei laufender Tonkette · original signal, only while running) |
+| `playTestTone` | – | `{"ok":true,"deviceId"}` (Gong auf dem Ausgabegerät · chime on the output device, ≈ 0,85 s) |
 | `listPresets` | – | `[{"name","builtIn"}]` |
 | `applyPreset` | `{"name":"VATSIM","custom":false?}` | neue Config · new config |
 | `autoDetectDiscord` | – | `{"deviceId","deviceName","mechanism":"session"\|"device"}` |
@@ -160,6 +162,10 @@ Andere Programme (z. B. AeroACARS) können PilotEars fernsteuern. · Other progr
 | `subscribeMeters` | `{"hz":15}` (0–30, `0` = aus · off) | `{"ok":true}` |
 | `showWindow` | – | `{"ok":true}` |
 | `shutdown` | – | `{"ok":true}`, danach beendet · then exits |
+
+- **`customPresets`** wird mit `setConfig` immer als ganze Liste ersetzt · is always replaced as a whole list: lesen, ändern, ganz zurückschicken · read, change, send back whole. `null` → `invalid_value`.
+- **`startWithWindows`** steht nicht in `settings.json`, sondern ist PilotEars' eigener Eintrag unter `HKCU\…\CurrentVersion\Run` · is PilotEars' own Run-key entry. Lehnt Windows ab · refused by Windows → `internal_error`, nichts geändert · nothing changed.
+- **`setBypass`** gilt bis `{"on":false}`, bis `stop` oder bis der Client die Verbindung trennt · lasts until switched off, `stop` or the client disconnects.
 
 **Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`
 

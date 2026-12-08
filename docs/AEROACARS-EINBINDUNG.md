@@ -180,6 +180,21 @@ Ergänzungen zu diesem Entwurf:
 - **Self-contained:** Befehl im README (`dotnet publish … --self-contained true`).
   Eine Release-Pipeline gibt es im Repo noch nicht; das Velopack-Packen muss diesen
   Publish-Ordner verwenden.
+- **Ergänzt am 09.12.2026 (Wünsche der AeroACARS-Seite, nur neue Felder/Befehle):**
+  - `setBypass {"on":bool}` → Status. A/B-Vergleich wie der Vergleichs-Knopf im
+    Fenster; nur bei laufender Tonkette (sonst bleibt `bypass` false). Endet mit
+    `{"on":false}`, `stop` oder wenn der Client die Verbindung trennt (ein
+    abgestürzter Client lässt nie den unbearbeiteten Ton an).
+  - `playTestTone` → `{"ok":true,"deviceId"}`: derselbe Gong wie „Testton“ im
+    Fenster auf dem gespeicherten Ausgabegerät (≈ 0,85 s, kein `seconds`).
+    Fehler `no_devices`, `device_not_found`, `start_failed`.
+  - `startWithWindows` (bool) in `getConfig`/`setConfig`/`applyPreset`-Antworten.
+    PilotEars setzt/entfernt nur seinen eigenen Wert „PilotEars“ unter
+    `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; nicht in `settings.json`.
+    Lehnt Windows ab → `internal_error`, und auch die übrigen Felder der Anfrage
+    bleiben unverändert. Beim Deinstallieren wird der Eintrag entfernt.
+  - `customPresets` wird per `setConfig` vollständig ersetzt (ganze Liste schicken).
+  - Installationsort: `InstallPath` (voller Pfad zur exe) wie oben.
 - **Prüfen:** `tools/PipeProbe`; Tests in `tests/PilotEars.Tests/ControllerTests.cs`
   (Controller ohne Fenster, Pipe mit mehreren Clients, ungültige Werte) und ein
   Hardware-Test für Start, Meter und Wiederverbinden nach Geräteverlust.

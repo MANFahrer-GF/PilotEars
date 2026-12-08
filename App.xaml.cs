@@ -48,7 +48,11 @@ public partial class App : System.Windows.Application
         // (when this exe is launched by the installer with special command-line
         // flags). For normal launches this is a no-op.
         VelopackApp.Build()
-            .OnBeforeUninstallFastCallback(_ => UnregisterInstallPath())
+            .OnBeforeUninstallFastCallback(_ =>
+            {
+                UnregisterInstallPath();
+                new RegistryAutoStart().SetEnabled(false);   // no Run entry pointing at a deleted exe
+            })
             .Run();
 
         InstallCrashHandlers();

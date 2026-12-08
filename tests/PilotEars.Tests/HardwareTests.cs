@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using PilotEars.Audio;
@@ -282,7 +283,7 @@ public class HardwareTests
         var path = Path.Combine(dir, "settings.json");
         new Settings { DuckEnabled = false, InputDeviceId = source.ID, OutputDeviceId = output.ID, LatencyMs = 60 }.Save(path);
         using var tone = PlayTone(source, 1000, -30f, out _);
-        using var ctl = new Control.PilotEarsController(path, vpilotProbe: () => false);
+        using var ctl = new Control.PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
         try
         {
             var status = ctl.Start();
@@ -314,5 +315,82 @@ public class HardwareTests
             ctl.Dispose();
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    [HardwareFact]
+    public async Task Pipe_bypass_and_test_tone_on_real_devices()
+    {
+        var source = FindRender(SourceName);
+        var output = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        var dir = Path.Combine(Path.GetTempPath(), "pilotears-hwpipe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        new Settings { DuckEnabled = false, InputDeviceId = source.ID, OutputDeviceId = output.ID, LatencyMs = 60 }.Save(path);
+        var pipeName = "PilotEars.hwtest." + Guid.NewGuid().ToString("N");
+        using var ctl = new Control.PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
+        using var server = new Control.PipeServer(ctl, "hw", pipeName);
+        server.Start();
+        try
+        {
+            using (var c = new LineClient(pipeName))
+            {
+                Assert.True((await c.Call("start"))["result"]!["running"]!.GetValue<bool>());
+                Assert.True((await c.Call("setBypass", new JsonObject { ["on"] = true }))["result"]!["bypass"]!.GetValue<bool>());
+                Assert.True(ctl.Bypass);
+                Assert.False((await c.Call("setBypass", new JsonObject { ["on"] = false }))["result"]!["bypass"]!.GetValue<bool>());
+
+                var sw = Stopwatch.StartNew();
+                var tone = await c.Call("playTestTone");
+                _log.WriteLine($"test tone: {tone.ToJsonString()} in {sw.ElapsedMilliseconds} ms");
+                Assert.True(tone["ok"]!.GetValue<bool>());
+                Assert.Equal(output.ID, tone["result"]!["deviceId"]!.GetValue<string>());
+
+                Assert.True((await c.Call("setBypass", new JsonObject { ["on"] = true }))["result"]!["bypass"]!.GetValue<bool>());
+            }   // hangs up while holding A/B
+            var wait = Stopwatch.StartNew();
+            while (ctl.Bypass && wait.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(50);
+            Assert.False(ctl.Bypass);
+            Assert.True(ctl.IsRunning);
+            ctl.Stop();
+        }
+        finally
+        {
+            server.Dispose();
+            ctl.Dispose();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    /// <summary>Bare JSON-lines client: one request, wait for its reply (events skipped).</summary>
+    private sealed class LineClient : IDisposable
+    {
+        private readonly System.IO.Pipes.NamedPipeClientStream _pipe;
+        private readonly StreamReader _reader;
+        private int _id;
+
+        public LineClient(string name)
+        {
+            _pipe = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+            _pipe.Connect(5000);
+            _reader = new StreamReader(_pipe, new System.Text.UTF8Encoding(false));
+        }
+
+        public async Task<JsonObject> Call(string cmd, JsonObject? args = null)
+        {
+            int id = ++_id;
+            var req = new JsonObject { ["id"] = id, ["cmd"] = cmd };
+            if (args is not null) req["args"] = args;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(req.ToJsonString() + "\n");
+            await _pipe.WriteAsync(bytes);
+            await _pipe.FlushAsync();
+            while (true)
+            {
+                var line = await _reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) ?? throw new IOException("pipe closed");
+                var msg = JsonNode.Parse(line)!.AsObject();
+                if (msg["event"] is null && msg["id"]?.GetValue<int>() == id) return msg;
+            }
+        }
+
+        public void Dispose() => _pipe.Dispose();
     }
 }

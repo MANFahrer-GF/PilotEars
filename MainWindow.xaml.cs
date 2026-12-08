@@ -268,7 +268,15 @@ public partial class MainWindow : Window
 
     private void AutoStartWithWindows_Changed(object sender, RoutedEventArgs e)
     {
-        if (_loaded && !_applyingUi) AutoStart.SetEnabled(AutoStartWithWindowsBox.IsChecked == true);
+        if (!_loaded || _applyingUi) return;
+        try { _ctl.SetStartWithWindows(AutoStartWithWindowsBox.IsChecked == true, source: this); }
+        catch (ControllerException)
+        {
+            // Windows refused (policy, antivirus): show what is really set
+            _applyingUi = true;
+            try { AutoStartWithWindowsBox.IsChecked = _ctl.StartWithWindows; }
+            finally { _applyingUi = false; }
+        }
     }
 
     private void AutoEngageOnVPilot_Changed(object sender, RoutedEventArgs e)
@@ -598,7 +606,7 @@ public partial class MainWindow : Window
             DuckEnabledBox.IsChecked = c.DuckEnabled;
             DuckAmountSlider.Value = c.DuckAmount;
             DuckThresholdSlider.Value = 20.0 * Math.Log10(Math.Max(c.DuckThreshold, 1e-6f));
-            AutoStartWithWindowsBox.IsChecked = AutoStart.IsEnabled;
+            AutoStartWithWindowsBox.IsChecked = _ctl.StartWithWindows;
             AutoEngageOnVPilotBox.IsChecked = c.AutoEngageOnVPilot;
             MinimizeToTrayBox.IsChecked = c.MinimizeToTray;
             StartMinimizedBox.IsChecked = c.StartMinimized;

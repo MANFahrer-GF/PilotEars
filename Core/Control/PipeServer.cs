@@ -127,9 +127,28 @@ public sealed class PipeServer : IDisposable
             case "stop":
                 return StatusJson(await Task.Run(_ctl.Stop).ConfigureAwait(false));
             case "getConfig":
-                return ConfigRules.ToJson(_ctl.Config);
+                return ConfigJson(_ctl.Config);
             case "setConfig":
-                return ConfigRules.ToJson(await Task.Run(() => _ctl.SetConfig(args, client)).ConfigureAwait(false));
+                return ConfigJson(await Task.Run(() => _ctl.SetConfig(args, client)).ConfigureAwait(false));
+            case "setBypass":
+            {
+                bool on = args["on"]?.GetValueKind() switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => throw new ControllerException(ErrorCodes.InvalidValue, "on must be true or false"),
+                };
+                // hold-to-compare: a client that vanishes while holding must not
+                // leave the user listening to the unprocessed signal
+                client.HoldsBypass = on;
+                await Task.Run(() => _ctl.Bypass = on).ConfigureAwait(false);
+                return StatusJson(_ctl.Status);
+            }
+            case "playTestTone":
+            {
+                var deviceId = await _ctl.PlayTestToneAsync().ConfigureAwait(false);
+                return new JsonObject { ["ok"] = true, ["deviceId"] = deviceId };
+            }
             case "listPresets":
                 return new JsonArray(_ctl.ListPresets().Select(p => (JsonNode)new JsonObject
                 {
@@ -145,7 +164,7 @@ public sealed class PipeServer : IDisposable
                     JsonValueKind.False => false,
                     _ => null,
                 };
-                return ConfigRules.ToJson(await Task.Run(() => _ctl.ApplyPreset(name, custom, client)).ConfigureAwait(false));
+                return ConfigJson(await Task.Run(() => _ctl.ApplyPreset(name, custom, client)).ConfigureAwait(false));
             }
             case "autoDetectDiscord":
             {
@@ -176,6 +195,14 @@ public sealed class PipeServer : IDisposable
             default:
                 throw new ControllerException(ErrorCodes.UnknownCommand, $"unknown command '{cmd}'");
         }
+    }
+
+    /// <summary>settings.json fields plus startWithWindows (kept in Windows' Run key).</summary>
+    private JsonObject ConfigJson(Settings s)
+    {
+        var o = ConfigRules.ToJson(s);
+        o[ConfigRules.StartWithWindows] = _ctl.StartWithWindows;
+        return o;
     }
 
     public static JsonObject StatusJson(ControllerStatus s) => new()
@@ -221,6 +248,8 @@ public sealed class PipeServer : IDisposable
         private volatile bool _closed;
 
         public Action? AfterReply;
+        /// <summary>This client switched bypass on and has not switched it off.</summary>
+        public volatile bool HoldsBypass;
 
         public Client(PipeServer server, NamedPipeServerStream pipe)
         {
@@ -360,6 +389,11 @@ public sealed class PipeServer : IDisposable
             if (_closed) return;
             _closed = true;
             SubscribeMeters(0);
+            if (HoldsBypass)
+            {
+                HoldsBypass = false;
+                try { _server._ctl.Bypass = false; } catch { /* controller already gone */ }
+            }
             try { _pipe.Dispose(); } catch { }
         }
     }
