@@ -47,13 +47,13 @@ public sealed class Settings
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                      "PilotEars", "settings.json");
 
-    private static string BackupPath => FilePath + ".bak";
+    public static Settings Load() => Load(FilePath);
 
     // Falls back to the last good copy if the file is missing or damaged, so a
     // crash or power cut during saving never costs the user their presets.
-    public static Settings Load()
+    public static Settings Load(string filePath)
     {
-        foreach (var path in new[] { FilePath, BackupPath })
+        foreach (var path in new[] { filePath, filePath + ".bak" })
         {
             try
             {
@@ -66,20 +66,24 @@ public sealed class Settings
         return new Settings();
     }
 
+    public void Save() => Save(FilePath);
+
     // Atomic: write a temp file, then swap it in, keeping the previous file as .bak.
-    public void Save()
+    public void Save(string filePath)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filePath))!);
             var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            var tmp = FilePath + ".tmp";
+            var tmp = filePath + ".tmp";
             File.WriteAllText(tmp, json);
-            if (File.Exists(FilePath))
-                File.Replace(tmp, FilePath, BackupPath, ignoreMetadataErrors: true);
+            if (File.Exists(filePath))
+                File.Replace(tmp, filePath, filePath + ".bak", ignoreMetadataErrors: true);
             else
-                File.Move(tmp, FilePath);
+                File.Move(tmp, filePath);
         }
         catch { }
     }
+
+    public Settings Clone() => JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(this))!;
 }

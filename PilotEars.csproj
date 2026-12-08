@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,15 +11,18 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
-  <!-- Exclude the one-shot IconGen tool from the main app build. -->
   <ItemGroup>
-    <Compile Remove="tools\**;tests\**" />
-    <Page Remove="tools\**;tests\**" />
-    <None Remove="tools\**;tests\**" />
+    <ProjectReference Include="Core\PilotEars.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Core, tests and tools are their own projects. -->
+  <ItemGroup>
+    <Compile Remove="tools\**;tests\**;Core\**" />
+    <Page Remove="tools\**;tests\**;Core\**" />
+    <None Remove="tools\**;tests\**;Core\**" />
   </ItemGroup>
 
 </Project>

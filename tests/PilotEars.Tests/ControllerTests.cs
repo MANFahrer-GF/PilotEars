@@ -1,0 +1,348 @@
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PilotEars.Control;
+using Xunit;
+
+namespace PilotEars.Tests;
+
+/// <summary>The controller without any window: what AeroACARS and the window rely on.</summary>
+public class ControllerTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pilotears-ctl-" + Guid.NewGuid().ToString("N"));
+    private string SettingsPath => Path.Combine(_dir, "settings.json");
+
+    public ControllerTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch { }
+    }
+
+    private PilotEarsController Create(Settings? initial = null)
+    {
+        // ducking off: a test must never touch the real Discord volume
+        (initial ?? new Settings { DuckEnabled = false }).Save(SettingsPath);
+        return new PilotEarsController(SettingsPath, vpilotProbe: () => false);
+    }
+
+    private static string Code(Action a) => Assert.Throws<ControllerException>(a).Code;
+
+    [Fact]
+    public void Starts_off_and_refuses_to_start_without_devices()
+    {
+        using var ctl = Create();
+        Assert.Equal(EngineState.Off, ctl.State);
+        Assert.Equal(ErrorCodes.NoDevices, Code(() => ctl.Start()));
+        Assert.Equal(ErrorCodes.NoDevices, ctl.Status.LastError?.Code);
+        Assert.False(ctl.IsRunning);
+    }
+
+    [Fact]
+    public void Same_or_unknown_devices_give_fixed_error_codes()
+    {
+        using (var ctl = Create(new Settings { DuckEnabled = false, InputDeviceId = "x", OutputDeviceId = "X" }))
+            Assert.Equal(ErrorCodes.SameDevice, Code(() => ctl.Start()));
+        using (var ctl = Create(new Settings { DuckEnabled = false, InputDeviceId = "gone-1", OutputDeviceId = "gone-2" }))
+            Assert.Equal(ErrorCodes.DeviceNotFound, Code(() => ctl.Start()));
+    }
+
+    [Fact]
+    public void Invalid_values_are_rejected_and_nothing_changes()
+    {
+        using var ctl = Create();
+        var before = JsonSerializer.Serialize(ctl.Config);
+
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.UpdateConfig(s => s.NormalizerTargetDb = -40)));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.UpdateConfig(s => s.LimiterCeilingDb = float.NaN)));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["pan"] = 2 })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["language"] = "FR" })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["noSuchSetting"] = 1 })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["latencyMs"] = "fast" })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["latencyMs"] = 30.5 })));
+        Assert.Equal(ErrorCodes.DeviceNotFound, Code(() => ctl.SetConfig(new JsonObject { ["outputDeviceId"] = "no-such-device" })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.UpdateConfig(s => s.CustomPresets.Add(new PresetData { Name = "" }))));
+
+        Assert.Equal(before, JsonSerializer.Serialize(ctl.Config));
+    }
+
+    [Fact]
+    public void Old_out_of_range_values_do_not_block_other_changes()
+    {
+        using var ctl = Create(new Settings { DuckEnabled = false, LimiterReleaseMs = 1000 });   // beyond today's 500
+        ctl.SetConfig(new JsonObject { ["pan"] = 0.5 });
+        Assert.Equal(0.5f, ctl.Config.Pan);
+        Assert.Equal(1000f, ctl.Config.LimiterReleaseMs);
+    }
+
+    [Fact]
+    public void SetConfig_is_case_insensitive_and_saved_immediately()
+    {
+        using var ctl = Create();
+        var result = ctl.SetConfig(new JsonObject { ["NormalizerTargetDb"] = -12, ["duckAmount"] = 0.25 });
+        Assert.Equal(-12f, result.NormalizerTargetDb);
+        var onDisk = Settings.Load(SettingsPath);
+        Assert.Equal(-12f, onDisk.NormalizerTargetDb);
+        Assert.Equal(0.25f, onDisk.DuckAmount);
+    }
+
+    [Fact]
+    public void Config_json_uses_camel_case_names()
+    {
+        using var ctl = Create();
+        var names = ConfigRules.ToJson(ctl.Config).Select(p => p.Key).ToList();
+        Assert.Contains("normalizerTargetDb", names);
+        Assert.Contains("customPresets", names);
+        Assert.DoesNotContain("NormalizerTargetDb", names);
+    }
+
+    [Fact]
+    public void Presets_apply_track_and_clear()
+    {
+        using var ctl = Create();
+        Assert.Equal(ErrorCodes.PresetNotFound, Code(() => ctl.ApplyPreset("Nope")));
+
+        ctl.ApplyPreset("VATSIM");
+        Assert.Equal("VATSIM", ctl.ActivePreset);
+        Assert.False(ctl.ActivePresetIsCustom);
+        Assert.Equal(-18f, ctl.Config.NormalizerTargetDb);
+        Assert.Equal(150f, ctl.Config.LimiterLookaheadMs);
+        Assert.Equal(170, ctl.Config.LatencyMs);
+
+        ctl.UpdateConfig(s => s.NormalizerTargetDb = -20);   // hand-tuned: no longer VATSIM
+        Assert.Null(ctl.ActivePreset);
+
+        ctl.UpdateConfig(s => s.CustomPresets.Add(new PresetData { Name = "Mine", TargetDb = -14, CeilingDb = -2, ReleaseMs = 80, LookaheadMs = 10, Pan = -0.3f }));
+        ctl.ApplyPreset("mine");
+        Assert.Equal("Mine", ctl.ActivePreset);
+        Assert.True(ctl.ActivePresetIsCustom);
+        Assert.Equal(-0.3f, ctl.Config.Pan);
+        Assert.Contains(ctl.ListPresets(), p => p.Name == "Mine" && !p.BuiltIn);
+        Assert.Contains(ctl.ListPresets(), p => p.Name == "VATSIM" && p.BuiltIn);
+    }
+
+    [Fact]
+    public void Matching_values_light_up_the_builtin_mode_on_load()
+    {
+        using var ctl = Create(new Settings { DuckEnabled = false, NormalizerTargetDb = -15, LimiterCeilingDb = -3, LimiterReleaseMs = 50, LimiterLookaheadMs = 5 });
+        Assert.Equal("Live", ctl.ActivePreset);
+    }
+
+    [Fact]
+    public void Status_and_config_events_fire_with_their_source()
+    {
+        using var ctl = Create();
+        var statuses = new List<ControllerStatus>();
+        object? seenSource = "none";
+        ctl.StatusChanged += statuses.Add;
+        ctl.ConfigChanged += (_, src) => seenSource = src;
+
+        var me = new object();
+        ctl.ApplyPreset("Aggressive", source: me);
+        Assert.Same(me, seenSource);
+        Assert.Contains(statuses, s => s.ActivePreset == "Aggressive");
+    }
+
+    [Fact]
+    public void Calls_from_many_threads_at_once_stay_consistent()
+    {
+        using var ctl = Create();
+        var errors = 0;
+        Parallel.For(0, 8, t =>
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                try
+                {
+                    if (i % 10 == 0) ctl.ApplyPreset(Presets.BuiltinNames[(t + i) % 4]);
+                    else ctl.UpdateConfig(s => s.Pan = (float)Math.Round(Math.Sin(t + i), 2));
+                    _ = ctl.Status;
+                    _ = ctl.GetDevices().Count;
+                }
+                catch { Interlocked.Increment(ref errors); }
+            }
+        });
+        Assert.Equal(0, errors);
+        Assert.InRange(ctl.Config.Pan, -1f, 1f);
+    }
+}
+
+/// <summary>The named pipe exactly as AeroACARS uses it (own pipe name per test).</summary>
+public class PipeServerTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pilotears-pipe-" + Guid.NewGuid().ToString("N"));
+    private readonly string _pipeName = "PilotEars.test." + Guid.NewGuid().ToString("N");
+    private readonly PilotEarsController _ctl;
+    private readonly PipeServer _server;
+
+    public PipeServerTests()
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "settings.json");
+        new Settings { DuckEnabled = false }.Save(path);
+        _ctl = new PilotEarsController(path, vpilotProbe: () => false);
+        _server = new PipeServer(_ctl, "test", _pipeName);
+        _server.Start();
+    }
+
+    public void Dispose()
+    {
+        _server.Dispose();
+        _ctl.Dispose();
+        try { Directory.Delete(_dir, recursive: true); } catch { }
+    }
+
+    private sealed class TestClient : IDisposable
+    {
+        private readonly NamedPipeClientStream _pipe;
+        private readonly StreamReader _reader;
+        private readonly List<JsonObject> _events = new();
+        private readonly Dictionary<string, TaskCompletionSource<JsonObject>> _waiting = new();
+        private readonly Task _loop;
+        private int _id;
+
+        public TestClient(string name)
+        {
+            _pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            _pipe.Connect(5000);
+            _reader = new StreamReader(_pipe, new UTF8Encoding(false));
+            _loop = Task.Run(async () =>
+            {
+                try
+                {
+                    while (await _reader.ReadLineAsync() is { } line)
+                    {
+                        var msg = JsonNode.Parse(line)!.AsObject();
+                        TaskCompletionSource<JsonObject>? tcs = null;
+                        lock (_waiting)
+                        {
+                            if (msg["event"] is not null) _events.Add(msg);
+                            else _waiting.Remove(msg["id"]?.ToJsonString() ?? "null", out tcs);
+                        }
+                        tcs?.TrySetResult(msg);
+                    }
+                }
+                catch { }
+            });
+        }
+
+        public Task<JsonObject> SendRaw(string line, string idKey)
+        {
+            var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_waiting) _waiting[idKey] = tcs;
+            var bytes = Encoding.UTF8.GetBytes(line + "\n");
+            lock (_pipe) { _pipe.Write(bytes); _pipe.Flush(); }
+            return tcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        public Task<JsonObject> Call(string cmd, JsonObject? args = null)
+        {
+            int id = Interlocked.Increment(ref _id);
+            var req = new JsonObject { ["id"] = id, ["cmd"] = cmd };
+            if (args is not null) req["args"] = args;
+            return SendRaw(req.ToJsonString(), id.ToString());
+        }
+
+        public async Task<JsonObject> WaitForEvent(string name, Func<JsonObject, bool> match)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                lock (_waiting)
+                {
+                    var hit = _events.FirstOrDefault(e => e["event"]!.GetValue<string>() == name && match(e["data"]!.AsObject()));
+                    if (hit is not null) return hit;
+                }
+                await Task.Delay(50);
+            }
+            throw new TimeoutException($"no '{name}' event");
+        }
+
+        public void Dispose() => _pipe.Dispose();
+    }
+
+    private static string? ErrorCode(JsonObject reply) => reply["error"]?["code"]?.GetValue<string>();
+
+    [Fact]
+    public async Task Hello_reports_the_api_version()
+    {
+        using var c = new TestClient(_pipeName);
+        var r = await c.Call("hello", new JsonObject { ["client"] = "test" });
+        Assert.True(r["ok"]!.GetValue<bool>());
+        Assert.Equal(1, r["result"]!["api"]!.GetValue<int>());
+        Assert.Equal("test", r["result"]!["appVersion"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Two_clients_see_each_others_changes()
+    {
+        using var a = new TestClient(_pipeName);
+        using var b = new TestClient(_pipeName);
+        Assert.True((await a.Call("hello"))["ok"]!.GetValue<bool>());
+        Assert.True((await b.Call("hello"))["ok"]!.GetValue<bool>());
+
+        var r = await a.Call("applyPreset", new JsonObject { ["name"] = "Aggressive" });
+        Assert.True(r["ok"]!.GetValue<bool>());
+        Assert.Equal(-12, r["result"]!["normalizerTargetDb"]!.GetValue<double>());
+
+        // B never asked — it still learns about the change
+        await b.WaitForEvent("status", d => d["preset"]?.GetValue<string>() == "Aggressive");
+        var cfg = await b.Call("getConfig");
+        Assert.Equal(-12, cfg["result"]!["normalizerTargetDb"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public async Task Bad_input_gets_fixed_error_codes()
+    {
+        using var c = new TestClient(_pipeName);
+        Assert.Equal(ErrorCodes.BadRequest, ErrorCode(await c.SendRaw("this is not json", "null")));
+        Assert.Equal(ErrorCodes.BadRequest, ErrorCode(await c.SendRaw("{\"id\":\"x\"}", "\"x\"")));
+        Assert.Equal(ErrorCodes.UnknownCommand, ErrorCode(await c.Call("fly")));
+        Assert.Equal(ErrorCodes.InvalidValue, ErrorCode(await c.Call("setConfig", new JsonObject { ["normalizerTargetDb"] = 5 })));
+        Assert.Equal(ErrorCodes.InvalidValue, ErrorCode(await c.Call("subscribeMeters", new JsonObject { ["hz"] = 99 })));
+        Assert.Equal(ErrorCodes.PresetNotFound, ErrorCode(await c.Call("applyPreset", new JsonObject { ["name"] = "Nope" })));
+        Assert.Equal(ErrorCodes.NoDevices, ErrorCode(await c.Call("start")));
+        // the connection survives all of it
+        Assert.True((await c.Call("getStatus"))["ok"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Status_devices_presets_have_the_documented_shape()
+    {
+        using var c = new TestClient(_pipeName);
+        var status = (await c.Call("getStatus"))["result"]!.AsObject();
+        foreach (var key in new[] { "running", "state", "bypass", "inputDeviceId", "outputDeviceId", "vpilotDetected", "duckingActive", "lastError" })
+            Assert.True(status.ContainsKey(key), key);
+        Assert.Equal("off", status["state"]!.GetValue<string>());
+
+        var devices = (await c.Call("getDevices"))["result"]!["render"]!.AsArray();
+        Assert.All(devices, d => { Assert.NotNull(d!["id"]); Assert.NotNull(d["name"]); Assert.NotNull(d["isDefault"]); });
+
+        var presets = (await c.Call("listPresets"))["result"]!.AsArray();
+        Assert.Contains(presets, p => p!["name"]!.GetValue<string>() == "VATSIM" && p["builtIn"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Shutdown_answers_first_then_signals()
+    {
+        var signalled = new TaskCompletionSource();
+        _server.ShutdownRequested += () => signalled.TrySetResult();
+        using var c = new TestClient(_pipeName);
+        var r = await c.Call("shutdown");
+        Assert.True(r["ok"]!.GetValue<bool>());
+        await signalled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Many_clients_at_once()
+    {
+        var clients = Enumerable.Range(0, 4).Select(_ => new TestClient(_pipeName)).ToList();
+        try
+        {
+            var replies = await Task.WhenAll(clients.Select(c => c.Call("getStatus")));
+            Assert.All(replies, r => Assert.True(r["ok"]!.GetValue<bool>()));
+        }
+        finally { clients.ForEach(c => c.Dispose()); }
+    }
+}

@@ -1,0 +1,343 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace PilotEars.Control;
+
+/// <summary>
+/// Remote control over the named pipe <c>\\.\pipe\PilotEars.v1</c>: one JSON
+/// message per line (UTF-8, \n). Only the current Windows user can connect,
+/// never from the network. Several clients at once; all of them see the same
+/// controller and get every status change as an event.
+/// </summary>
+public sealed class PipeServer : IDisposable
+{
+    public const string DefaultPipeName = "PilotEars.v1";
+    public const int MaxClients = 8;
+
+    private readonly PilotEarsController _ctl;
+    private readonly string _pipeName;
+    private readonly string _appVersion;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly List<Client> _clients = new();
+    private Task? _acceptLoop;
+
+    /// <summary>A client sent <c>showWindow</c> (or a second app start asked for the window).</summary>
+    public event Action? ShowWindowRequested;
+    /// <summary>A client sent <c>shutdown</c>; raised after the answer went out.</summary>
+    public event Action? ShutdownRequested;
+
+    public PipeServer(PilotEarsController controller, string appVersion, string pipeName = DefaultPipeName)
+    {
+        _ctl = controller;
+        _appVersion = appVersion;
+        _pipeName = pipeName;
+    }
+
+    public string PipeName => _pipeName;
+    public int ClientCount { get { lock (_clients) return _clients.Count; } }
+
+    public void Start() => _acceptLoop ??= Task.Run(AcceptLoopAsync);
+
+    private async Task AcceptLoopAsync()
+    {
+        var ct = _cts.Token;
+        while (!ct.IsCancellationRequested)
+        {
+            NamedPipeServerStream pipe;
+            try { pipe = CreatePipe(); }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // all instances busy (MaxClients) or the name is taken — try again soon
+                try { await Task.Delay(500, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                continue;
+            }
+            try
+            {
+                await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                pipe.Dispose();
+                continue;
+            }
+            var client = new Client(this, pipe);
+            lock (_clients) _clients.Add(client);
+            _ = client.RunAsync(ct).ContinueWith(_ => { lock (_clients) _clients.Remove(client); }, TaskScheduler.Default);
+        }
+    }
+
+    // Current user only (full access), network logons explicitly denied.
+    private NamedPipeServerStream CreatePipe()
+    {
+        var security = new PipeSecurity();
+        var me = WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("no user SID");
+        security.AddAccessRule(new PipeAccessRule(me, PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+                                                  PipeAccessRights.FullControl, AccessControlType.Deny));
+        return NamedPipeServerStreamAcl.Create(_pipeName, PipeDirection.InOut, MaxClients, PipeTransmissionMode.Byte,
+                                               PipeOptions.Asynchronous, 0, 0, security);
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        Client[] clients;
+        lock (_clients) clients = _clients.ToArray();
+        foreach (var c in clients) c.Close();
+        try { _acceptLoop?.Wait(2000); } catch { }
+    }
+
+    // ═══════════════════════════ commands ═══════════════════════════
+
+    private async Task<JsonNode?> ExecuteAsync(string cmd, JsonObject args, Client client)
+    {
+        switch (cmd)
+        {
+            case "hello":
+                return new JsonObject { ["api"] = PilotEarsController.ApiVersion, ["appVersion"] = _appVersion };
+            case "getStatus":
+                return StatusJson(_ctl.Status);
+            case "getDevices":
+                return new JsonObject
+                {
+                    ["render"] = new JsonArray(_ctl.GetDevices().Select(d => (JsonNode)new JsonObject
+                    {
+                        ["id"] = d.Id, ["name"] = d.Name, ["isDefault"] = d.IsDefault,
+                    }).ToArray()),
+                };
+            case "start":
+                return StatusJson(await Task.Run(_ctl.Start).ConfigureAwait(false));
+            case "stop":
+                return StatusJson(await Task.Run(_ctl.Stop).ConfigureAwait(false));
+            case "getConfig":
+                return ConfigRules.ToJson(_ctl.Config);
+            case "setConfig":
+                return ConfigRules.ToJson(await Task.Run(() => _ctl.SetConfig(args, client)).ConfigureAwait(false));
+            case "listPresets":
+                return new JsonArray(_ctl.ListPresets().Select(p => (JsonNode)new JsonObject
+                {
+                    ["name"] = p.Name, ["builtIn"] = p.BuiltIn,
+                }).ToArray());
+            case "applyPreset":
+            {
+                var name = args["name"]?.GetValueKind() == JsonValueKind.String ? args["name"]!.GetValue<string>() : null;
+                if (string.IsNullOrEmpty(name)) throw new ControllerException(ErrorCodes.InvalidValue, "name is required");
+                bool? custom = args["custom"]?.GetValueKind() switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => null,
+                };
+                return ConfigRules.ToJson(await Task.Run(() => _ctl.ApplyPreset(name, custom, client)).ConfigureAwait(false));
+            }
+            case "autoDetectDiscord":
+            {
+                var d = await _ctl.AutoDetectDiscordAsync(client).ConfigureAwait(false);
+                return new JsonObject { ["deviceId"] = d.DeviceId, ["deviceName"] = d.DeviceNames, ["mechanism"] = d.Mechanism };
+            }
+            case "testDucking":
+            {
+                int sessions = await _ctl.TestDuckingAsync().ConfigureAwait(false);
+                if (sessions == 0) throw new ControllerException(ErrorCodes.DiscordNotFound, "no Discord session reacted");
+                return new JsonObject { ["ok"] = true, ["sessions"] = sessions };
+            }
+            case "subscribeMeters":
+            {
+                int hz;
+                try { hz = args["hz"]?.GetValue<int>() ?? 15; }
+                catch (Exception) { throw new ControllerException(ErrorCodes.InvalidValue, "hz must be a whole number"); }
+                if (hz is < 0 or > 30) throw new ControllerException(ErrorCodes.InvalidValue, "hz must be between 0 and 30");
+                client.SubscribeMeters(hz);
+                return new JsonObject { ["ok"] = true };
+            }
+            case "showWindow":
+                ShowWindowRequested?.Invoke();
+                return new JsonObject { ["ok"] = true };
+            case "shutdown":
+                client.AfterReply = () => ShutdownRequested?.Invoke();
+                return new JsonObject { ["ok"] = true };
+            default:
+                throw new ControllerException(ErrorCodes.UnknownCommand, $"unknown command '{cmd}'");
+        }
+    }
+
+    public static JsonObject StatusJson(ControllerStatus s) => new()
+    {
+        ["running"] = s.Running,
+        ["state"] = s.State switch { EngineState.Running => "running", EngineState.Reconnecting => "reconnecting", _ => "off" },
+        ["bypass"] = s.Bypass,
+        ["inputDeviceId"] = s.InputDeviceId,
+        ["outputDeviceId"] = s.OutputDeviceId,
+        ["vpilotDetected"] = s.VPilotDetected,
+        ["duckingActive"] = s.DuckingActive,
+        ["preset"] = s.ActivePreset,
+        ["presetIsCustom"] = s.ActivePresetIsCustom,
+        ["latencyMs"] = s.LatencyMs,
+        ["reconnectAttempts"] = s.ReconnectAttempts,
+        ["lastError"] = s.LastError is { } e ? new JsonObject { ["code"] = e.Code, ["message"] = e.Message } : null,
+    };
+
+    public static JsonObject MetersJson(in MeterSnapshot m) => new()
+    {
+        ["inPeak"] = R(m.InPeakDb, 1),
+        ["inEnv"] = R(m.InEnvDb, 1),
+        ["agcGainDb"] = R(m.AgcGainDb, 1),
+        ["limiterReductionDb"] = R(m.LimiterReductionDb, 1),
+        ["outPeak"] = R(m.OutPeakDb, 1),
+        ["discordLevel"] = R(m.DiscordLevel, 3),
+    };
+
+    // + 0.0 turns −0 into 0 (JSON readers dislike "-0")
+    private static double R(double v, int digits) => Math.Round(v, digits) + 0.0;
+
+    // ═══════════════════════════ one connection ═══════════════════════════
+
+    private sealed class Client
+    {
+        private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+        private readonly PipeServer _server;
+        private readonly NamedPipeServerStream _pipe;
+        private readonly SemaphoreSlim _writeLock = new(1, 1);
+        private readonly object _meterLock = new();
+        private CancellationTokenSource? _meterCts;
+        private MeterTap? _tap;
+        private volatile bool _closed;
+
+        public Action? AfterReply;
+
+        public Client(PipeServer server, NamedPipeServerStream pipe)
+        {
+            _server = server;
+            _pipe = pipe;
+        }
+
+        public async Task RunAsync(CancellationToken ct)
+        {
+            var ctl = _server._ctl;
+            Action<ControllerStatus> onStatus = s => _ = SendAsync(new JsonObject { ["event"] = "status", ["data"] = StatusJson(s) });
+            Action<ControllerError> onError = e => _ = SendAsync(new JsonObject
+            {
+                ["event"] = "error", ["data"] = new JsonObject { ["code"] = e.Code, ["message"] = e.Message },
+            });
+            ctl.StatusChanged += onStatus;
+            ctl.Error += onError;
+            try
+            {
+                using var reader = new StreamReader(_pipe, Utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+                while (!ct.IsCancellationRequested && !_closed)
+                {
+                    var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                    if (line is null) break;   // client hung up
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    _ = HandleLineAsync(line);   // long commands (testDucking) must not block the next request
+                }
+            }
+            catch { /* broken pipe / cancelled */ }
+            finally
+            {
+                ctl.StatusChanged -= onStatus;
+                ctl.Error -= onError;
+                Close();
+            }
+        }
+
+        private async Task HandleLineAsync(string line)
+        {
+            JsonNode? id = null;
+            JsonObject reply;
+            try
+            {
+                JsonObject req;
+                try { req = JsonNode.Parse(line)?.AsObject() ?? throw new FormatException(); }
+                catch (Exception) { throw new ControllerException(ErrorCodes.BadRequest, "not a JSON object"); }
+                id = req["id"]?.DeepClone();
+                var cmd = req["cmd"]?.GetValueKind() == JsonValueKind.String ? req["cmd"]!.GetValue<string>() : null;
+                if (string.IsNullOrEmpty(cmd)) throw new ControllerException(ErrorCodes.BadRequest, "cmd is missing");
+                var args = req["args"] switch
+                {
+                    null => new JsonObject(),
+                    JsonObject o => (JsonObject)o.DeepClone(),
+                    _ => throw new ControllerException(ErrorCodes.BadRequest, "args must be an object"),
+                };
+                var result = await _server.ExecuteAsync(cmd, args, this).ConfigureAwait(false);
+                reply = new JsonObject { ["id"] = id, ["ok"] = true, ["result"] = result };
+            }
+            catch (ControllerException ex)
+            {
+                reply = ErrorReply(id, ex.Code, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                reply = ErrorReply(id, ErrorCodes.Internal, ex.Message);
+            }
+            await SendAsync(reply).ConfigureAwait(false);
+            var after = AfterReply;
+            AfterReply = null;
+            after?.Invoke();
+        }
+
+        private static JsonObject ErrorReply(JsonNode? id, string code, string message) => new()
+        {
+            ["id"] = id?.DeepClone(), ["ok"] = false,
+            ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+        };
+
+        public void SubscribeMeters(int hz)
+        {
+            lock (_meterLock)
+            {
+                _meterCts?.Cancel();
+                _meterCts = null;
+                _tap?.Dispose();
+                _tap = null;
+                if (hz == 0) return;
+                var cts = _meterCts = new CancellationTokenSource();
+                var tap = _tap = _server._ctl.CreateMeterTap();
+                _ = Task.Run(() => MeterLoopAsync(tap, TimeSpan.FromMilliseconds(1000.0 / hz), cts.Token));
+            }
+        }
+
+        private async Task MeterLoopAsync(MeterTap tap, TimeSpan period, CancellationToken ct)
+        {
+            using var timer = new PeriodicTimer(period);
+            try
+            {
+                while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                {
+                    if (tap.Take() is not { } m) continue;   // not running: nothing to send
+                    // a client that stops reading must not pile up meter frames
+                    if (_writeLock.CurrentCount == 0) continue;
+                    await SendAsync(new JsonObject { ["event"] = "meters", ["data"] = MetersJson(m) }).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        private async Task SendAsync(JsonObject message)
+        {
+            if (_closed) return;
+            var bytes = Utf8.GetBytes(message.ToJsonString() + "\n");
+            await _writeLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_closed) return;
+                await _pipe.WriteAsync(bytes).ConfigureAwait(false);
+                await _pipe.FlushAsync().ConfigureAwait(false);
+            }
+            catch { Close(); }
+            finally { _writeLock.Release(); }
+        }
+
+        public void Close()
+        {
+            if (_closed) return;
+            _closed = true;
+            SubscribeMeters(0);
+            try { _pipe.Dispose(); } catch { }
+        }
+    }
+}

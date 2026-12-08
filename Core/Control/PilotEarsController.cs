@@ -1,0 +1,508 @@
+using System.Text.Json.Nodes;
+using NAudio.CoreAudioApi;
+using PilotEars.Audio;
+
+namespace PilotEars.Control;
+
+/// <summary>
+/// The whole of PilotEars without a window: owns the audio engine, the Discord
+/// ducker, the settings and presets, vPilot detection and reconnecting after a
+/// device loss. The window and the remote-control pipe are two equal clients.
+///
+/// Thread safety: every method may be called from any thread; all work runs
+/// serialized on one internal thread. Events are raised on that thread (meters
+/// on a timer thread). Handlers must not block on another thread that is itself
+/// waiting for the controller (the window uses Dispatcher.BeginInvoke).
+/// </summary>
+public sealed class PilotEarsController : IDisposable
+{
+    public const int ApiVersion = 1;
+
+    private readonly SerialWorker _worker = new("PilotEars controller");
+    private readonly AudioEngine _engine = new();
+    private readonly DiscordDucker _ducker;
+    private readonly string _settingsPath;
+    private readonly Func<bool> _vpilotProbe;
+    private readonly Timer _watchTimer;
+    private readonly Timer _meterTimer;
+    private readonly Timer _saveTimer;
+    private readonly List<MeterTap> _taps = new();
+
+    private volatile Settings _cfg;
+    private volatile ControllerStatus _status = null!;   // set in the constructor
+    private EngineState _state;
+    private int _reconnectAttempts;
+    private ControllerError? _lastError;
+    private bool _vpilot, _wasVPilot;
+    private volatile bool _ducking;
+    private string? _activePreset;
+    private bool _activePresetIsCustom;
+    private MMDevice? _inDev, _outDev;
+    private int _meterBusy;
+    private bool _disposed;
+
+    /// <summary>Raised whenever <see cref="Status"/> changes.</summary>
+    public event Action<ControllerStatus>? StatusChanged;
+    /// <summary>New settings and the object passed as source to the change (null = not a UI).</summary>
+    public event Action<Settings, object?>? ConfigChanged;
+    /// <summary>Something went wrong without anyone asking (device lost, auto-start failed).</summary>
+    public event Action<ControllerError>? Error;
+
+    /// <param name="settingsPath">Default: the user's settings.json.</param>
+    /// <param name="vpilotProbe">"Is vPilot/xPilot running?" — replaceable for tests.</param>
+    public PilotEarsController(string? settingsPath = null, Func<bool>? vpilotProbe = null)
+    {
+        _settingsPath = settingsPath ?? Settings.FilePath;
+        _cfg = Settings.Load(_settingsPath);
+        _vpilotProbe = vpilotProbe ?? DetectVPilot;
+        // Ducker triggers off the smoothed envelope (stable across syllable gaps),
+        // not the raw peak (would flutter and pump on speech).
+        _ducker = new DiscordDucker(() => _engine.CurrentInputEnvelope);
+        _engine.UnexpectedlyStopped += ex => _worker.Post(() => OnEngineLost(ex));
+
+        _worker.Invoke(() =>
+        {
+            ApplyToEngine(_cfg);
+            ApplyToDucker(_cfg);
+            RecomputeActivePreset();
+            _status = BuildStatus();
+        });
+
+        _watchTimer = new Timer(_ => WatchTick(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+        _meterTimer = new Timer(_ => MeterTick(), null, 33, 33);
+        _saveTimer = new Timer(_ => _worker.Post(SaveNow), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    // ═══════════════════════════ read-only state ═══════════════════════════
+
+    /// <summary>Current settings. Treat as read-only: change them through <see cref="UpdateConfig"/>.</summary>
+    public Settings Config => _cfg;
+    public ControllerStatus Status => _status;
+    public bool IsRunning => _status.State == EngineState.Running;
+    public EngineState State => _status.State;
+    public string? ActivePreset => _status.ActivePreset;
+    public bool ActivePresetIsCustom => _status.ActivePresetIsCustom;
+
+    /// <summary>For displays and diagnostics only (levels, formats, buffer state).</summary>
+    public AudioEngine Engine => _engine;
+    /// <summary>For displays only (which Discord device was found, live duck amount).</summary>
+    public DiscordDucker Ducker => _ducker;
+
+    // ═══════════════════════════ start / stop ═══════════════════════════
+
+    /// <exception cref="ControllerException">no_devices, same_device, device_not_found, already_running, start_failed</exception>
+    public ControllerStatus Start() => _worker.Invoke(() =>
+    {
+        if (_state == EngineState.Reconnecting) _state = EngineState.Off;   // a manual start wins
+        try
+        {
+            StartCore();
+        }
+        catch (ControllerException ex) when (ex.Code != ErrorCodes.AlreadyRunning)
+        {
+            _lastError = new(ex.Code, ex.Message);
+            Publish();
+            throw;
+        }
+        Publish();
+        return _status;
+    });
+
+    public ControllerStatus Stop() => _worker.Invoke(() =>
+    {
+        StopCore();
+        _state = EngineState.Off;
+        _reconnectAttempts = 0;
+        Publish();
+        return _status;
+    });
+
+    /// <summary>Hold-to-compare: the original signal, same delay (no time jump).</summary>
+    public bool Bypass
+    {
+        get => _engine.Bypass;
+        set => _worker.Invoke(() => { _engine.Bypass = value && _engine.IsRunning; Publish(); });
+    }
+
+    private void StartCore()
+    {
+        if (_engine.IsRunning) throw new ControllerException(ErrorCodes.AlreadyRunning, "already running");
+        var c = _cfg;
+        if (string.IsNullOrEmpty(c.InputDeviceId) || string.IsNullOrEmpty(c.OutputDeviceId))
+            throw new ControllerException(ErrorCodes.NoDevices, "source and output device must be chosen first");
+        if (string.Equals(c.InputDeviceId, c.OutputDeviceId, StringComparison.OrdinalIgnoreCase))
+            throw new ControllerException(ErrorCodes.SameDevice, "source and output must be different devices");
+
+        var inDev = ResolveDevice(c.InputDeviceId);
+        var outDev = ResolveDevice(c.OutputDeviceId);
+        if (inDev is null || outDev is null)
+        {
+            inDev?.Dispose();
+            outDev?.Dispose();
+            throw new ControllerException(ErrorCodes.DeviceNotFound,
+                (inDev is null ? "source" : "output") + " device is not available");
+        }
+        try
+        {
+            _engine.Start(inDev, outDev, c.LatencyMs);
+        }
+        catch (Exception ex)
+        {
+            _engine.Stop();
+            inDev.Dispose();
+            outDev.Dispose();
+            throw new ControllerException(ErrorCodes.StartFailed, ex.Message, ex);
+        }
+        _inDev = inDev;
+        _outDev = outDev;
+        ApplyToEngine(c);
+        ApplyToDucker(c);
+        _engine.Bypass = false;
+        // The loop always runs (detection + meters); Enabled gates volume changes.
+        _ducker.Start();
+        _state = EngineState.Running;
+        _lastError = null;
+    }
+
+    private void StopCore()
+    {
+        _ducker.Stop();
+        _engine.Stop();
+        try { _inDev?.Dispose(); } catch { }
+        try { _outDev?.Dispose(); } catch { }
+        _inDev = _outDev = null;
+        _ducking = false;
+    }
+
+    // Device loss (unplug, BT sleep, driver reset) → keep retrying every 2 s.
+    private void OnEngineLost(Exception? ex)
+    {
+        if (!_engine.IsRunning) return;   // capture + playback both report it — handle once
+        StopCore();
+        _state = EngineState.Reconnecting;
+        _reconnectAttempts = 0;
+        _lastError = new(ErrorCodes.DeviceLost, ex?.Message ?? "audio device stopped");
+        Publish();
+        Error?.Invoke(_lastError);
+    }
+
+    /// <summary>Test hook: behaves as if the audio device had just vanished.</summary>
+    internal void SimulateDeviceLost() =>
+        _worker.Invoke(() => OnEngineLost(new IOException("simulated device loss")));
+
+    // ═══════════════════════════ settings / presets ═══════════════════════════
+
+    /// <summary>
+    /// Changes settings atomically: copy, edit, validate, apply, save.
+    /// Device changes while running restart the audio with the new devices.
+    /// </summary>
+    /// <param name="source">Passed back in <see cref="ConfigChanged"/> so a UI can ignore its own echo.</param>
+    /// <param name="saveNow">false = save shortly after (slider drags write once, not 60 times).</param>
+    /// <exception cref="ControllerException">invalid_value, device_not_found</exception>
+    public Settings UpdateConfig(Action<Settings> edit, object? source = null, bool saveNow = false) =>
+        ReplaceConfig(old => { var next = old.Clone(); edit(next); return next; }, source, saveNow);
+
+    /// <summary>Pipe form: replaces the given fields (camelCase names, as in getConfig).</summary>
+    public Settings SetConfig(JsonObject patch, object? source = null) =>
+        ReplaceConfig(old => ConfigRules.Merge(old, patch), source, saveNow: true);
+
+    private Settings ReplaceConfig(Func<Settings, Settings> make, object? source, bool saveNow) => _worker.Invoke(() =>
+    {
+        var old = _cfg;
+        var next = make(old);
+        next.InputDeviceId = NullIfEmpty(next.InputDeviceId);
+        next.OutputDeviceId = NullIfEmpty(next.OutputDeviceId);
+        next.DiscordSourceDeviceId = NullIfEmpty(next.DiscordSourceDeviceId);
+        ConfigRules.Validate(old, next, DeviceExists);
+        _cfg = next;
+
+        ApplyToEngine(next);
+        ApplyToDucker(next);
+        if (!SameId(old.DiscordSourceDeviceId, next.DiscordSourceDeviceId) && next.DiscordSourceDeviceId is not null)
+            _ducker.LastDiscordDeviceId = next.DiscordSourceDeviceId;
+        RecomputeActivePreset();
+
+        bool devicesChanged = !SameId(old.InputDeviceId, next.InputDeviceId) || !SameId(old.OutputDeviceId, next.OutputDeviceId);
+        if (devicesChanged && _engine.IsRunning)
+        {
+            // switch devices on the fly — a brief gap, like changing tracks
+            StopCore();
+            _state = EngineState.Off;
+            try { StartCore(); }
+            catch (ControllerException ex)
+            {
+                _lastError = new(ex.Code, ex.Message);
+                Error?.Invoke(_lastError);
+            }
+        }
+
+        if (saveNow) SaveNow(); else _saveTimer.Change(400, Timeout.Infinite);
+        ConfigChanged?.Invoke(next, source);
+        Publish();
+        return next;
+    });
+
+    /// <summary>Applies a built-in mode or a saved preset.</summary>
+    /// <param name="custom">true = only saved presets, false = only built-in, null = built-in first.</param>
+    /// <exception cref="ControllerException">preset_not_found</exception>
+    public Settings ApplyPreset(string name, bool? custom = null, object? source = null) => _worker.Invoke(() =>
+    {
+        var builtin = custom == true ? null : Presets.Builtin(name);
+        var saved = builtin is null && custom != false
+            ? _cfg.CustomPresets.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (builtin is null && saved is null)
+            throw new ControllerException(ErrorCodes.PresetNotFound, $"no preset named '{name}'");
+
+        var result = UpdateConfig(s =>
+        {
+            if (builtin is { } m)
+            {
+                (s.NormalizerTargetDb, s.LimiterCeilingDb, s.LimiterReleaseMs, s.LimiterLookaheadMs) = (m.Target, m.Ceiling, m.Release, m.Lookahead);
+                if (!float.IsNaN(m.Latency)) s.LatencyMs = (int)m.Latency;   // used from the next start
+            }
+            else
+            {
+                (s.NormalizerTargetDb, s.LimiterCeilingDb, s.LimiterReleaseMs, s.LimiterLookaheadMs, s.Pan) =
+                    (saved!.TargetDb, saved.CeilingDb, saved.ReleaseMs, saved.LookaheadMs, saved.Pan);
+            }
+        }, source, saveNow: true);
+        _activePreset = builtin is not null ? name : saved!.Name;
+        _activePresetIsCustom = builtin is null;
+        Publish();
+        return result;
+    });
+
+    public IReadOnlyList<(string Name, bool BuiltIn)> ListPresets()
+    {
+        var list = Presets.BuiltinNames.Select(n => (n, true)).ToList();
+        list.AddRange(_cfg.CustomPresets.Select(p => (p.Name, false)));
+        return list;
+    }
+
+    // Keeps the explicitly chosen preset while its values still apply; otherwise
+    // lights up the built-in mode the values match (or none).
+    private void RecomputeActivePreset()
+    {
+        var c = _cfg;
+        if (_activePreset is not null)
+        {
+            bool stillValid = _activePresetIsCustom
+                ? c.CustomPresets.FirstOrDefault(p => p.Name == _activePreset) is { } p && Presets.Matches(c, p)
+                : Presets.Builtin(_activePreset) is { } m && Presets.Matches(c, m);
+            if (stillValid) return;
+        }
+        _activePreset = Presets.BuiltinNames.FirstOrDefault(n => Presets.Matches(c, Presets.Builtin(n)!.Value));
+        _activePresetIsCustom = false;
+    }
+
+    private void SaveNow()
+    {
+        _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        _cfg.Save(_settingsPath);
+    }
+
+    private void ApplyToEngine(Settings c)
+    {
+        _engine.NormalizerTargetDb = c.NormalizerTargetDb;
+        _engine.LimiterCeilingDb = c.LimiterCeilingDb;
+        _engine.LimiterReleaseMs = c.LimiterReleaseMs;
+        _engine.LimiterLookaheadMs = c.LimiterLookaheadMs;
+        _engine.Pan = c.Pan;
+    }
+
+    private void ApplyToDucker(Settings c)
+    {
+        _ducker.Enabled = c.DuckEnabled;
+        _ducker.DuckAmount = c.DuckAmount;
+        _ducker.TriggerThreshold = c.DuckThreshold;
+        _ducker.AttackMs = Math.Max(1, c.DuckAttackMs);
+        _ducker.ReleaseMs = Math.Max(1, c.DuckReleaseMs);
+        // A device the user picked restricts ducking to it; automatic = every device.
+        _ducker.PinnedDeviceId = c.DiscordSourceDeviceId;
+        // Discord on its own device (e.g. a USB speakerphone): duck + mute that
+        // device's master, per-app volume alone is often ignored by USB DSPs.
+        // Same device as the radio: per-app only (must not quiet the radio).
+        _ducker.DuckDeviceMasterAlso = c.DiscordSourceDeviceId is not null && c.OutputDeviceId is not null
+                                       && !SameId(c.DiscordSourceDeviceId, c.OutputDeviceId);
+    }
+
+    // ═══════════════════════════ Discord ═══════════════════════════
+
+    /// <summary>Finds the device Discord plays on and pins ducking to it.</summary>
+    /// <exception cref="ControllerException">discord_not_found</exception>
+    public async Task<DiscordDetection> AutoDetectDiscordAsync(object? source = null)
+    {
+        // Free scan across all devices with a few retries — Discord's session
+        // can be momentarily inactive. The scan ignores the pinned device.
+        bool found = await _ducker.ScanWithRetryAsync(attempts: 4, delayMs: 150).ConfigureAwait(false);
+
+        var id = _ducker.LastDiscordDeviceId;
+        var names = _ducker.LastDiscordDeviceNames;
+        if (!found || string.IsNullOrEmpty(id))
+            throw new ControllerException(ErrorCodes.DiscordNotFound, "no Discord audio session found");
+        UpdateConfig(s => s.DiscordSourceDeviceId = id, source, saveNow: true);
+        return new DiscordDetection(id, names, _ducker.DuckDeviceMasterAlso ? "device" : "session");
+    }
+
+    /// <summary>Ducks Discord for 2 s; returns how many sessions reacted (0 = none found).</summary>
+    public Task<int> TestDuckingAsync() => _ducker.ForceDuckAsync(2000);
+
+    // ═══════════════════════════ devices ═══════════════════════════
+
+    public IReadOnlyList<DeviceInfo> GetDevices() => _worker.Invoke(() =>
+    {
+        var result = new List<DeviceInfo>();
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            string? def = null;
+            try { using var d = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); def = d.ID; } catch { }
+            foreach (var d in en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            {
+                using (d) result.Add(new DeviceInfo(d.ID, d.FriendlyName, SameId(d.ID, def)));
+            }
+        }
+        catch { /* no audio service: empty list */ }
+        return (IReadOnlyList<DeviceInfo>)result;
+    });
+
+    private bool DeviceExists(string id) => GetDevices().Any(d => SameId(d.Id, id));
+
+    private static MMDevice? ResolveDevice(string id)
+    {
+        try
+        {
+            var d = new MMDeviceEnumerator().GetDevice(id);
+            if (d.State == DeviceState.Active) return d;
+            d.Dispose();
+        }
+        catch { }
+        return null;
+    }
+
+    // ═══════════════════════════ meters ═══════════════════════════
+
+    /// <summary>A private view of the 30 Hz meter stream; dispose to stop it.</summary>
+    public MeterTap CreateMeterTap()
+    {
+        MeterTap? tap = null;
+        tap = new MeterTap(t => { lock (_taps) _taps.Remove(t); });
+        lock (_taps) _taps.Add(tap);
+        return tap;
+    }
+
+    private void MeterTick()
+    {
+        if (Interlocked.Exchange(ref _meterBusy, 1) == 1) return;
+        try
+        {
+            bool ducking = _ducker.IsCurrentlyDucking && _engine.IsRunning;
+            if (ducking != _ducking)
+            {
+                _ducking = ducking;
+                _worker.Post(Publish);
+            }
+            if (!_engine.IsRunning) return;
+            // max-hold since the last tick → no peak is ever missed
+            var snap = new MeterSnapshot(
+                MeterSnapshot.ToDb(_engine.TakeInputPeak()),
+                MeterSnapshot.ToDb(_engine.CurrentInputEnvelope),
+                _engine.CurrentAgcGainDb,
+                MathF.Min(0, _engine.CurrentLimiterReductionDb),
+                MeterSnapshot.ToDb(_engine.TakeOutputPeak()),
+                Math.Clamp(1 - _ducker.CurrentDuckAmount * _ducker.DuckAmount, 0, 1));
+            MeterTap[] taps;
+            lock (_taps) taps = _taps.ToArray();
+            foreach (var t in taps) t.Add(snap);
+        }
+        catch { }
+        finally { Volatile.Write(ref _meterBusy, 0); }
+    }
+
+    // ═══════════════════════════ vPilot / reconnect ═══════════════════════════
+
+    private void WatchTick()
+    {
+        bool vpilot;
+        try { vpilot = _vpilotProbe(); } catch { return; }
+        _worker.Post(() =>
+        {
+            if (_disposed) return;
+            _vpilot = vpilot;
+            // Rising edge only; never auto-stop (a vPilot restart must not kill audio).
+            if (vpilot && !_wasVPilot && _cfg.AutoEngageOnVPilot && _state == EngineState.Off)
+            {
+                try { StartCore(); }
+                catch (ControllerException ex)
+                {
+                    _lastError = new(ex.Code, ex.Message);
+                    Error?.Invoke(_lastError);
+                }
+            }
+            _wasVPilot = vpilot;
+
+            if (_state == EngineState.Reconnecting)
+            {
+                _reconnectAttempts++;
+                try { StartCore(); }
+                catch (ControllerException) { /* still gone — try again in 2 s */ }
+            }
+            Publish();
+        });
+    }
+
+    private static bool DetectVPilot()
+    {
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
+        {
+            try
+            {
+                if (p.ProcessName.StartsWith("vPilot", StringComparison.OrdinalIgnoreCase) ||
+                    p.ProcessName.StartsWith("xPilot", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        return false;
+    }
+
+    // ═══════════════════════════ status ═══════════════════════════
+
+    private ControllerStatus BuildStatus() => new(
+        _state, _engine.Bypass, _cfg.InputDeviceId, _cfg.OutputDeviceId, _vpilot, _ducking,
+        _activePreset, _activePresetIsCustom,
+        _state == EngineState.Running ? Math.Round(_engine.EstimatedLatencyMs) : 0,
+        _reconnectAttempts, _lastError);
+
+    private void Publish()
+    {
+        var s = BuildStatus();
+        if (s == _status) return;
+        _status = s;
+        StatusChanged?.Invoke(s);
+    }
+
+    private static bool SameId(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _watchTimer.Dispose();
+        _meterTimer.Dispose();
+        _saveTimer.Dispose();
+        try
+        {
+            _worker.Invoke(() =>
+            {
+                _disposed = true;
+                StopCore();
+                _ducker.Dispose();
+                _cfg.Save(_settingsPath);
+            });
+        }
+        catch (ObjectDisposedException) { }
+        _worker.Dispose();
+    }
+}

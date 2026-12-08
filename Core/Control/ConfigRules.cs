@@ -1,0 +1,98 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace PilotEars.Control;
+
+/// <summary>
+/// Limits for every setting (the same ranges as the window's sliders) and the
+/// JSON form used by the pipe. Out-of-range values are rejected, never clamped.
+/// </summary>
+public static class ConfigRules
+{
+    public static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    public static JsonObject ToJson(Settings s) => JsonSerializer.SerializeToNode(s, Json)!.AsObject();
+
+    /// <summary>Current settings with the fields of <paramref name="patch"/> replaced.</summary>
+    public static Settings Merge(Settings current, JsonObject patch)
+    {
+        var obj = ToJson(current);
+        foreach (var (key, value) in patch)
+        {
+            var name = obj.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+                       ?? throw new ControllerException(ErrorCodes.InvalidValue, $"unknown setting '{key}'");
+            obj[name] = value?.DeepClone();
+        }
+        try
+        {
+            return obj.Deserialize<Settings>(Json) ?? throw new JsonException("null");
+        }
+        catch (JsonException ex)
+        {
+            throw new ControllerException(ErrorCodes.InvalidValue, "wrong type: " + ex.Message, ex);
+        }
+    }
+
+    /// <summary>
+    /// Checks only what changed: an old settings file with values outside today's
+    /// ranges keeps working until the user touches that value.
+    /// </summary>
+    internal static void Validate(Settings old, Settings next, Func<string, bool> deviceExists)
+    {
+        Range("latencyMs", old.LatencyMs, next.LatencyMs, 10, 200);
+        Range("normalizerTargetDb", old.NormalizerTargetDb, next.NormalizerTargetDb, -30, -6);
+        Range("limiterCeilingDb", old.LimiterCeilingDb, next.LimiterCeilingDb, -24, 0);
+        Range("limiterReleaseMs", old.LimiterReleaseMs, next.LimiterReleaseMs, 5, 500);
+        Range("limiterLookaheadMs", old.LimiterLookaheadMs, next.LimiterLookaheadMs, 0, 200);
+        Range("pan", old.Pan, next.Pan, -1, 1);
+        Range("duckAmount", old.DuckAmount, next.DuckAmount, 0, 1);
+        Range("duckThreshold", old.DuckThreshold, next.DuckThreshold, 1e-4, 1);
+        Range("duckAttackMs", old.DuckAttackMs, next.DuckAttackMs, 1, 2000);
+        Range("duckReleaseMs", old.DuckReleaseMs, next.DuckReleaseMs, 1, 10000);
+
+        if (next.Language != old.Language && next.Language is not ("DE" or "EN"))
+            throw Invalid("language", "must be \"DE\" or \"EN\"");
+
+        Device("inputDeviceId", old.InputDeviceId, next.InputDeviceId, deviceExists);
+        Device("outputDeviceId", old.OutputDeviceId, next.OutputDeviceId, deviceExists);
+        Device("discordSourceDeviceId", old.DiscordSourceDeviceId, next.DiscordSourceDeviceId, deviceExists);
+
+        next.CustomPresets ??= new();
+        if (JsonSerializer.Serialize(old.CustomPresets) != JsonSerializer.Serialize(next.CustomPresets))
+        {
+            foreach (var p in next.CustomPresets)
+            {
+                if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 40)
+                    throw Invalid("customPresets", "every preset needs a name (1–40 characters)");
+                Range("customPresets.targetDb", double.NaN, p.TargetDb, -30, -6);
+                Range("customPresets.ceilingDb", double.NaN, p.CeilingDb, -24, 0);
+                Range("customPresets.releaseMs", double.NaN, p.ReleaseMs, 5, 500);
+                Range("customPresets.lookaheadMs", double.NaN, p.LookaheadMs, 0, 200);
+                Range("customPresets.pan", double.NaN, p.Pan, -1, 1);
+            }
+            if (next.CustomPresets.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+                throw Invalid("customPresets", "preset names must be unique");
+        }
+    }
+
+    private static void Range(string name, double old, double value, double min, double max)
+    {
+        if (value.Equals(old)) return;
+        if (!double.IsFinite(value) || value < min - 1e-9 || value > max + 1e-9)
+            throw Invalid(name, $"must be between {min} and {max}");
+    }
+
+    private static void Device(string name, string? old, string? value, Func<string, bool> exists)
+    {
+        if (string.IsNullOrEmpty(value) || string.Equals(old, value, StringComparison.OrdinalIgnoreCase)) return;
+        if (!exists(value))
+            throw new ControllerException(ErrorCodes.DeviceNotFound, $"{name}: no active playback device with this id");
+    }
+
+    private static ControllerException Invalid(string name, string why) =>
+        new(ErrorCodes.InvalidValue, $"{name} {why}");
+}

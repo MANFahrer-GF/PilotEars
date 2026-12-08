@@ -48,12 +48,15 @@ Der **„?"-Knopf** in der App öffnet einen ausführlichen Help-Dialog in DE/EN
 ### Selbst kompilieren
 
 ```powershell
-dotnet build -c Release
-# oder Single-File-Publish:
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet build PilotEars.csproj -c Release
+dotnet test tests/PilotEars.Tests          # Hardware-Tests zusätzlich mit $env:PILOTEARS_HW = "1"
+# Release ohne vorinstalliertes .NET (für AeroACARS-Nutzer):
+dotnet publish PilotEars.csproj -c Release -r win-x64 --self-contained true
 ```
 
 Output: `bin/Release/net10.0-windows/win-x64/publish/PilotEars.exe`
+
+Aufbau: `Core/` enthält Tonkette, Discord-Ducking, Einstellungen und den `PilotEarsController` (ohne WPF, ohne Fenster testbar); das Fenster ist nur Anzeige. Fernsteuerung siehe [Fernsteuerung / API](#fernsteuerung--remote-control-api).
 
 ### Warum es das gibt
 
@@ -107,10 +110,13 @@ The `?` button in the app opens a detailed help dialog in DE/EN.
 ### Build from source
 
 ```powershell
-dotnet build -c Release
-# or for a single-file publish:
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet build PilotEars.csproj -c Release
+dotnet test tests/PilotEars.Tests          # hardware tests too with $env:PILOTEARS_HW = "1"
+# release that needs no installed .NET (for AeroACARS users):
+dotnet publish PilotEars.csproj -c Release -r win-x64 --self-contained true
 ```
+
+Layout: `Core/` holds the audio chain, Discord ducking, settings and the `PilotEarsController` (no WPF, testable without a window); the window only displays. Remote control: see [Remote control (API)](#fernsteuerung--remote-control-api).
 
 Output: `bin/Release/net10.0-windows/win-x64/publish/PilotEars.exe`
 
@@ -123,6 +129,47 @@ Inspired by Katie's *KatiePilot Audio Normaliser* (closed-source binary) — sam
 ### License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+## Fernsteuerung / Remote control (API)
+
+Andere Programme (z. B. AeroACARS) können PilotEars fernsteuern. · Other programs (e.g. AeroACARS) can drive PilotEars remotely.
+
+- **Start:** `PilotEars.exe --headless` läuft ohne Fenster (Tray-Symbol mit „Fenster öffnen“). Es gibt immer nur **eine Instanz** pro Benutzer: ein zweiter Start öffnet das Fenster der laufenden Instanz. Fenster und Fernsteuerung bedienen denselben Zustand. · Runs without a window; one instance per user, a second start shows the running instance's window.
+- **Finden · Locate:** `HKCU\Software\PilotEars\InstallPath` (von installierten Versionen bei jedem Start geschrieben; Entwicklungs-Builds nur mit `--register`). Ersatz · fallback: `%LocalAppData%\PilotEars\current\PilotEars.exe`.
+- **Kanal · Channel:** Named Pipe `\\.\pipe\PilotEars.v1`, nur der aktuelle Windows-Benutzer, kein Netzwerk, bis zu 8 Clients gleichzeitig. Eine JSON-Nachricht pro Zeile (UTF-8, `\n`).
+  - Anfrage · request: `{"id":1,"cmd":"start","args":{}}`
+  - Antwort · reply: `{"id":1,"ok":true,"result":{…}}` oder · or `{"id":1,"ok":false,"error":{"code":"device_not_found","message":"…"}}`
+  - Ereignis · event: `{"event":"status","data":{…}}`
+- **Testen · Try it:** `tools/PipeProbe` (`dotnet run --project tools/PipeProbe`) verbindet, ruft `hello`/`getStatus`/`start` auf, liest 3 s Pegel mit und stoppt. Einzelbefehle: `PipeProbe applyPreset name=VATSIM`, `PipeProbe setConfig normalizerTargetDb=-16`.
+
+| cmd | args | result |
+|---|---|---|
+| `hello` | `{"client","clientVersion"}` (optional) | `{"api":1,"appVersion"}` |
+| `getStatus` | – | Status (unten · below) |
+| `getDevices` | – | `{"render":[{"id","name","isDefault"}]}` |
+| `start` / `stop` | – | Status |
+| `getConfig` | – | alle Einstellungen · all settings (camelCase, wie · like `settings.json`) |
+| `setConfig` | Teilmenge der Felder · any subset of the fields | neue Config, sofort gespeichert · new config, saved |
+| `listPresets` | – | `[{"name","builtIn"}]` |
+| `applyPreset` | `{"name":"VATSIM","custom":false?}` | neue Config · new config |
+| `autoDetectDiscord` | – | `{"deviceId","deviceName","mechanism":"session"\|"device"}` |
+| `testDucking` | – | `{"ok":true,"sessions":n}` (2 s Discord leiser · Discord ducked for 2 s) |
+| `subscribeMeters` | `{"hz":15}` (0–30, `0` = aus · off) | `{"ok":true}` |
+| `showWindow` | – | `{"ok":true}` |
+| `shutdown` | – | `{"ok":true}`, danach beendet · then exits |
+
+**Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`
+
+**Ereignisse · Events:**
+- `status`: bei jeder Änderung · on every change (Start/Stopp, Preset, Einstellung, Gerät weg, vPilot erkannt, Ducking an/aus).
+- `meters` (nach · after `subscribeMeters`): `{"inPeak","inEnv","agcGainDb","limiterReductionDb","outPeak","discordLevel"}`. Pegel in dBFS (Untergrenze −120), Verstärkung und Limiter-Absenkung in dB (Absenkung ≤ 0), `discordLevel` = verbleibende Discord-Lautstärke 0..1. Spitzen seit dem letzten Ereignis, keine geht verloren.
+- `error`: `{"code","message"}` für Fehler ohne Anfrage · for errors nobody asked about (Gerät weg, Autostart fehlgeschlagen).
+
+**Fehlercodes · Error codes:** `no_devices`, `same_device`, `device_not_found`, `device_lost`, `already_running`, `start_failed`, `invalid_value`, `preset_not_found`, `discord_not_found`, `bad_request`, `unknown_command`, `internal_error`. Feste Codes, keine übersetzten Texte; `message` nur fürs Log. Ungültige Werte werden abgelehnt, nie still begrenzt. Bereiche wie die Regler im Fenster · ranges as in the window: `normalizerTargetDb` −30…−6, `limiterCeilingDb` −24…0, `limiterReleaseMs` 5…500, `limiterLookaheadMs` 0…200, `latencyMs` 10…200 (gilt ab dem nächsten Start · applies from the next start), `pan` −1…1, `duckAmount` 0…1.
+
+**Versionierung · Versioning:** `api` ist eine Ganzzahl. Neue Felder und Befehle dürfen dazukommen (Clients ignorieren Unbekanntes). Wer Bestehendes ändert, macht `api` 2 und eine neue Pipe `PilotEars.v2`.
 
 ---
 

@@ -269,4 +269,50 @@ public class HardwareTests
             best = Math.Max(best, Signal.SineSnrDb(x, f, rate));
         return best;
     }
+
+    // The controller on real devices: start, meters, a lost device that comes
+    // back by itself, stop. Ducking stays off (never touch the real Discord).
+    [HardwareFact]
+    public void Controller_runs_meters_and_reconnects_on_real_devices()
+    {
+        var source = FindRender(SourceName);
+        var output = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        var dir = Path.Combine(Path.GetTempPath(), "pilotears-hwctl-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        new Settings { DuckEnabled = false, InputDeviceId = source.ID, OutputDeviceId = output.ID, LatencyMs = 60 }.Save(path);
+        using var tone = PlayTone(source, 1000, -30f, out _);
+        using var ctl = new Control.PilotEarsController(path, vpilotProbe: () => false);
+        try
+        {
+            var status = ctl.Start();
+            Assert.True(status.Running);
+            Assert.Equal(Control.ErrorCodes.AlreadyRunning, Assert.Throws<Control.ControllerException>(() => ctl.Start()).Code);
+
+            using var tap = ctl.CreateMeterTap();
+            Thread.Sleep(2500);   // let the AGC settle
+            tap.Take();
+            Thread.Sleep(500);
+            var m = tap.Take() ?? throw new Xunit.Sdk.XunitException("no meter frames");
+            _log.WriteLine($"meters: in {m.InPeakDb:F1} env {m.InEnvDb:F1} gain {m.AgcGainDb:F1} out {m.OutPeakDb:F1}");
+            Assert.InRange(m.InPeakDb, -32f, -22f);   // −30 dB RMS sine ≈ −27 dBFS peak
+            Assert.InRange(m.OutPeakDb, -22f, -10f);  // lifted towards −18 dB RMS
+
+            ctl.SimulateDeviceLost();
+            Assert.Equal(Control.EngineState.Reconnecting, ctl.State);
+            Assert.Equal(Control.ErrorCodes.DeviceLost, ctl.Status.LastError?.Code);
+            var sw = Stopwatch.StartNew();
+            while (ctl.State != Control.EngineState.Running && sw.Elapsed < TimeSpan.FromSeconds(8)) Thread.Sleep(100);
+            _log.WriteLine($"back after {sw.ElapsedMilliseconds} ms, attempts {ctl.Status.ReconnectAttempts}");
+            Assert.Equal(Control.EngineState.Running, ctl.State);
+            Assert.Null(ctl.Status.LastError);
+
+            Assert.False(ctl.Stop().Running);
+        }
+        finally
+        {
+            ctl.Dispose();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
 }
