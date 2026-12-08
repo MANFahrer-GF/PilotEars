@@ -37,6 +37,10 @@ public sealed class Settings
     // Start the app already minimized (useful with AutoStartWithWindows).
     public bool StartMinimized { get; set; } = false;
 
+    // Small strip instead of the full window; optionally always on top.
+    public bool CompactMode { get; set; } = false;
+    public bool CompactTopmost { get; set; } = true;
+
     // PILOTEARS_SETTINGS points to another file: test runs never touch real settings.
     public static string FilePath { get; set; } =
         Environment.GetEnvironmentVariable("PILOTEARS_SETTINGS") is { Length: > 0 } custom ? custom :

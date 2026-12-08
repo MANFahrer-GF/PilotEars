@@ -1,4 +1,4 @@
-namespace PilotEars.Ui;
+﻿namespace PilotEars.Ui;
 
 // All user-visible text, German and English. XAML elements reference a key
 // via Tag="key" (see MainWindow.ApplyTexts); code uses Loc.T("key").
@@ -25,6 +25,14 @@ public static class Loc
         ["statusSetup"]    = "Setup needed",
         ["updateReady"]    = "Update ready – restart",
         ["help"]           = "Help",
+        ["compactOn"]      = "Compact view",
+        ["compactOn.tip"]  = "Shrink to a small strip – handy next to the sim",
+        ["compactOff"]     = "Full view",
+        ["compactOff.tip"] = "Back to the full window with all settings",
+        ["pin"]            = "Always on top",
+        ["pin.tip"]        = "Keep the compact strip above other windows",
+        ["minimize"]       = "Minimize",
+        ["close"]          = "Close",
 
         ["powerStart"]     = "START",
         ["powerStop"]      = "STOP",
@@ -143,6 +151,14 @@ public static class Loc
         ["statusSetup"]    = "Einrichtung nötig",
         ["updateReady"]    = "Update bereit – neu starten",
         ["help"]           = "Hilfe",
+        ["compactOn"]      = "Kompaktansicht",
+        ["compactOn.tip"]  = "Auf eine kleine Leiste verkleinern – praktisch neben dem Simulator",
+        ["compactOff"]     = "Volle Ansicht",
+        ["compactOff.tip"] = "Zurück zum großen Fenster mit allen Einstellungen",
+        ["pin"]            = "Immer im Vordergrund",
+        ["pin.tip"]        = "Die kleine Leiste bleibt über anderen Fenstern",
+        ["minimize"]       = "Minimieren",
+        ["close"]          = "Schließen",
 
         ["powerStart"]     = "START",
         ["powerStop"]      = "STOPP",

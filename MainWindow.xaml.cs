@@ -2,6 +2,9 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using TextBoxBase = System.Windows.Controls.Primitives.TextBoxBase;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
+using ComboBox = System.Windows.Controls.ComboBox;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -53,6 +56,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _uiBuilt = true;
         _settings = Settings.Load();
+        if (_settings.CompactMode) Width = 430;   // must be set before the first show
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
         _ducker = new DiscordDucker(() => _engine.CurrentInputEnvelope);
@@ -172,21 +176,81 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+    private bool _backdropApplied;
+
+    // Dark title-bar mode, rounded Windows 11 corners and the Mica backdrop.
+    // Windows 10 (no Mica) keeps the solid navy background.
     private void ApplyNativeTitleBarTweaks()
     {
         try
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
-            SetWindowLong(hwnd, -16, GetWindowLong(hwnd, -16) & ~0x10000);       // WS_MAXIMIZEBOX
+            SetWindowLong(hwnd, -16, GetWindowLong(hwnd, -16) & ~0x10000 & ~0x80000);   // WS_MAXIMIZEBOX, WS_SYSMENU (own buttons)
             int dark = 1;
             if (DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)) != 0)     // DWMWA_USE_IMMERSIVE_DARK_MODE
                 DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));          // early Win10 builds
-            int captionColor = 0x00181210;                                      // DWMWA_CAPTION_COLOR (BGR) = #101218
-            DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));      // Win11 only, ignored elsewhere
+            int round = 2;                                                      // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));             // DWMWA_WINDOW_CORNER_PREFERENCE
+            if (!_backdropApplied)
+            {
+                int mica = 2;                                                   // DWMSBT_MAINWINDOW (Mica)
+                if (DwmSetWindowAttribute(hwnd, 38, ref mica, sizeof(int)) == 0) // DWMWA_SYSTEMBACKDROP_TYPE
+                {
+                    if (HwndSource.FromHwnd(hwnd) is { CompositionTarget: { } target })
+                        target.BackgroundColor = Colors.Transparent;
+                    // a translucent navy veil over Mica: depth from the wallpaper,
+                    // but always enough contrast for the text
+                    RootBorder.Background = Frozen(Color.FromArgb(0xc8, 0x0b, 0x0e, 0x17));
+                    _backdropApplied = true;
+                }
+            }
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0020);
         }
         catch { /* cosmetic */ }
+    }
+
+    // ═══════════════════════════ own title bar / compact view ═══════════════════════════
+
+    private void DragArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || e.OriginalSource is not DependencyObject src) return;
+        // don't steal clicks from buttons, sliders, combo boxes …
+        for (var d = src; d is not null && d != sender; d = VisualTreeHelper.GetParent(d))
+            if (d is ButtonBase or Slider or ComboBox or TextBoxBase) return;
+        try { DragMove(); } catch { }
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+    private void CompactButton_Click(object sender, RoutedEventArgs e) => SetCompact(!_settings.CompactMode);
+
+    private void PinToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.CompactTopmost = PinToggle.IsChecked == true;
+        Topmost = _settings.CompactMode && _settings.CompactTopmost;
+        _settings.Save();
+    }
+
+    // Compact: a small strip with start button, mini scope and status — for
+    // using PilotEars next to the sim. Optionally always on top.
+    private void SetCompact(bool compact)
+    {
+        _settings.CompactMode = compact;
+        FullView.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        CompactView.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        double right = Left + ActualWidth;
+        double w = compact ? 430 : 900;
+        Width = w;
+        if (_loaded)
+            Dispatcher.BeginInvoke(() =>
+            {
+                Width = w;
+                if (!double.IsNaN(right)) Left = Math.Max(SystemParameters.VirtualScreenLeft, right - w);   // keep the right edge
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+        Topmost = compact && _settings.CompactTopmost;
+        PinToggle.IsChecked = _settings.CompactTopmost;
+        if (_loaded) _settings.Save();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -202,7 +266,8 @@ public partial class MainWindow : Window
         MaxHeight = SystemParameters.WorkArea.Height;   // small screens: the page scrolls
         BuildModeCards();
         ApplySettingsToUi();
-        SetLanguage(_settings.Language ?? "EN");
+        SetLanguage(_settings.Language ?? "DE");
+        SetCompact(_settings.CompactMode);
         VersionLabel.Text = "v" + AppVersion();
         _loaded = true;
 
@@ -339,20 +404,23 @@ public partial class MainWindow : Window
             // max-hold since the last frame → no peak is ever missed by the display
             float inDb = PeakToDb(_engine.TakeInputPeak());
             float outDb = PeakToDb(_engine.TakeOutputPeak());
-            _inDisp = Math.Max(Finite(inDb), _inDisp - 0.8);    // ~24 dB/s fall, like a VU meter
-            _outDisp = Math.Max(Finite(outDb), _outDisp - 0.8);
+            // fast up, gentle down: smooth, rounded curves instead of a saw-tooth
+            _inDisp = Smooth(_inDisp, Finite(inDb));
+            _outDisp = Smooth(_outDisp, Finite(outDb));
             if (inDb > -50) _lastSignalUtc = now;
 
-            Scope.Push(_inDisp, _outDisp, _ducker.CurrentDuckAmount * _ducker.DuckAmount);
+            double duck = _ducker.CurrentDuckAmount * _ducker.DuckAmount;
+            if (_settings.CompactMode) MiniScope.Push(_inDisp, _outDisp, duck);
+            else Scope.Push(_inDisp, _outDisp, duck);
 
             // the power halo breathes with what you hear
             double level = Math.Clamp((_outDisp + 48) / 42, 0, 1);
-            PowerHalo.Opacity = 0.15 + 0.85 * level;
+            PowerHalo.Opacity = MiniHalo.Opacity = 0.15 + 0.85 * level;
 
             if (_tick % 4 == 0)
             {
                 InLevelText.Text = DbText(_inDisp);
-                OutLevelText.Text = DbText(_outDisp);
+                OutLevelText.Text = MiniLevelText.Text = DbText(_outDisp);
                 var g = _engine.CurrentAgcGainDb;
                 GainText.Text = (g >= 0 ? "+" : "") + g.ToString("0") + " dB";
             }
@@ -365,6 +433,7 @@ public partial class MainWindow : Window
     }
 
     private static double Finite(float db) => float.IsFinite(db) ? db : -90;
+    private static double Smooth(double shown, double now) => shown + (now - shown) * (now > shown ? 0.55 : 0.12);
     private static string DbText(double db) => db <= -60 ? "—" : $"{db:0} dB";
 
     private static float PeakToDb(float linear) =>
@@ -387,18 +456,18 @@ public partial class MainWindow : Window
         if (s == _status) return;
         _status = s;
 
-        (string key, Brush dot, Brush bg) = s switch
+        (string key, Brush dot, Color bg) = s switch
         {
-            Status.Lost => ("statusLost", RedBrush, Frozen(Color.FromRgb(0x3b, 0x1a, 0x1d))),
-            Status.Ducking => ("statusDucking", AmberBrush, Frozen(Color.FromRgb(0x3a, 0x2f, 0x12))),
-            Status.Live => ("statusLive", GreenBrush, Frozen(Color.FromRgb(0x12, 0x33, 0x29))),
-            Status.Waiting => ("statusWaiting", GreenBrush, Frozen(Color.FromRgb(0x17, 0x26, 0x24))),
-            Status.Setup => ("statusSetup", BlueBrush, Frozen(Color.FromRgb(0x13, 0x2a, 0x3a))),
-            _ => ("statusOff", GreyBrush, Frozen(Color.FromRgb(0x1d, 0x22, 0x2c))),
+            Status.Lost => ("statusLost", RedBrush, Color.FromArgb(0x30, 0xfb, 0x71, 0x85)),
+            Status.Ducking => ("statusDucking", AmberBrush, Color.FromArgb(0x30, 0xfb, 0xbf, 0x24)),
+            Status.Live => ("statusLive", GreenBrush, Color.FromArgb(0x30, 0x34, 0xd3, 0x99)),
+            Status.Waiting => ("statusWaiting", GreenBrush, Color.FromArgb(0x1c, 0x34, 0xd3, 0x99)),
+            Status.Setup => ("statusSetup", BlueBrush, Color.FromArgb(0x30, 0x22, 0xd3, 0xee)),
+            _ => ("statusOff", GreyBrush, Color.FromArgb(0x14, 0xff, 0xff, 0xff)),
         };
-        StatusText.Text = Loc.T(key);
-        StatusDot.Fill = dot;
-        StatusPill.Background = bg;
+        StatusText.Text = MiniStatusText.Text = Loc.T(key);
+        StatusDot.Fill = MiniStatusDot.Fill = dot;
+        StatusPill.Background = Frozen(bg);
         UpdatePowerButton();
     }
 
@@ -406,10 +475,12 @@ public partial class MainWindow : Window
     {
         bool on = _engine.IsRunning;
         PowerText.Text = Loc.T(on ? "powerStop" : "powerStart");
-        PowerRing.Stroke = on ? GreenBrush : (_reconnectTimer.IsEnabled ? RedBrush : Frozen(Color.FromRgb(0x30, 0x38, 0x46)));
-        PowerIcon.Stroke = on ? GreenBrush : (Brush)FindResource("TextSecondary");
-        PowerText.Foreground = on ? GreenBrush : (Brush)FindResource("TextPrimary");
-        if (!on) PowerHalo.Opacity = 0;
+        var ring = on ? (Brush)FindResource("AccentGradientDiag") : _reconnectTimer.IsEnabled ? RedBrush : Frozen(Color.FromArgb(0x26, 0xff, 0xff, 0xff));
+        var icon = on ? (Brush)FindResource("AccentGradientDiag") : (Brush)FindResource("TextSecondary");
+        PowerRing.Stroke = MiniRing.Stroke = ring;
+        PowerIcon.Stroke = MiniPowerIcon.Stroke = icon;
+        PowerText.Foreground = on ? (Brush)FindResource("AccentGradient") : (Brush)FindResource("TextPrimary");
+        if (!on) PowerHalo.Opacity = MiniHalo.Opacity = 0;
         PowerHint.Text = on ? Loc.F("powerHintOn", Math.Round(_engine.EstimatedLatencyMs))
                        : _reconnectTimer.IsEnabled ? Loc.T("engineLost")
                        : SetupComplete() ? Loc.T("powerHintOff") : Loc.T("powerHintSetup");
@@ -668,8 +739,9 @@ public partial class MainWindow : Window
         _ducker.Stop();
         _engine.Stop();
         Scope.Clear();
+        MiniScope.Clear();
         _inDisp = _outDisp = -90;
-        InLevelText.Text = OutLevelText.Text = GainText.Text = "—";
+        InLevelText.Text = OutLevelText.Text = MiniLevelText.Text = GainText.Text = "—";
         _status = (Status)(-1);
         UpdateStatus(DateTime.UtcNow);
     }
@@ -863,7 +935,7 @@ public partial class MainWindow : Window
             var btn = new Button
             {
                 Style = (Style)FindResource("ModeCard"),
-                Margin = new Thickness(0, 0, i < BuiltinModes.Length - 1 ? 10 : 0, 0),
+                Margin = new Thickness(0, 0, i < BuiltinModes.Length - 1 ? 8 : 0, 0),
             };
             btn.Click += (_, _) =>
             {
@@ -882,19 +954,20 @@ public partial class MainWindow : Window
         foreach (var (name, btn) in _modeButtons)
         {
             var m = BuiltinMode(name);
-            var panel = new StackPanel();
-            panel.Children.Add(new TextBlock { Text = Loc.T("mode." + name), FontSize = 14, FontWeight = FontWeights.SemiBold });
-            panel.Children.Add(new TextBlock
-            {
-                Text = Loc.T($"mode.{name}.d"), Style = (Style)FindResource("Hint"), FontSize = 11.5, Margin = new Thickness(0, 3, 0, 0),
-            });
-            panel.Children.Add(new TextBlock
+            btn.Padding = new Thickness(12, 9, 12, 9);
+            btn.HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center;
+            btn.Content = new TextBlock { Text = Loc.T("mode." + name), FontSize = 13.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
+            // the explanation appears on hover instead of taking up space
+            var tip = new StackPanel { MaxWidth = 260 };
+            tip.Children.Add(new TextBlock { Text = Loc.T("mode." + name), FontWeight = FontWeights.SemiBold, FontSize = 13 });
+            tip.Children.Add(new TextBlock { Text = Loc.T($"mode.{name}.d"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), Opacity = 0.85 });
+            tip.Children.Add(new TextBlock
             {
                 Text = $"{m.Target:0} dB · " + (m.Lookahead > 0 ? Loc.F("modeLa", m.Lookahead) : Loc.T("modeNoLa")),
-                Style = (Style)FindResource("Hint"), FontSize = 10.5, Margin = new Thickness(0, 6, 0, 0),
-                Foreground = (Brush)FindResource("TextTertiary"),
+                Margin = new Thickness(0, 6, 0, 0), Opacity = 0.6, FontSize = 11,
             });
-            btn.Content = panel;
+            btn.ToolTip = tip;
+            ToolTipService.SetInitialShowDelay(btn, 250);
         }
     }
 
@@ -1056,6 +1129,7 @@ public partial class MainWindow : Window
                     case ContentControl cc when cc.Content is null or string: cc.Content = Loc.T(key); break;
                 }
                 if (Loc.Has(key + ".tip")) fe.ToolTip = Loc.T(key + ".tip");
+                else if (fe is ContentControl { Content: not (null or string) }) fe.ToolTip = Loc.T(key);   // icon buttons
             }
             ApplyTexts(child);
         }
