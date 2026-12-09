@@ -20,12 +20,19 @@ public static class ConfigRules
     /// <summary>Config field that lives in Windows' Run key, not in settings.json.</summary>
     public const string StartWithWindows = "startWithWindows";
 
+    /// <summary>Stored in settings.json but not part of the API: never shown, never set from outside.</summary>
+    public static readonly string[] InternalFields = { "vatsimDelayMigrated" };
+
+    /// <summary>True for a field of <see cref="InternalFields"/> (any letter case).</summary>
+    public static bool IsInternal(string key) => InternalFields.Any(f => string.Equals(f, key, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Current settings with the fields of <paramref name="patch"/> replaced.</summary>
     public static Settings Merge(Settings current, JsonObject patch)
     {
-        var obj = ToJson(current);
+        var obj = ToJson(current);   // internal fields come along from the current settings
         foreach (var (key, value) in patch)
         {
+            if (IsInternal(key)) throw new ControllerException(ErrorCodes.InvalidValue, $"unknown setting '{key}'");
             var name = obj.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
                        ?? throw new ControllerException(ErrorCodes.InvalidValue, $"unknown setting '{key}'");
             obj[name] = value?.DeepClone();

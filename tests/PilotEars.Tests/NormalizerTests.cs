@@ -58,7 +58,7 @@ public class NormalizerTests
             n < Rate * 3 ? Speech(n, quiet) :
             n < Rate * 9 / 2 ? 0f :
             Speech(n, loud));
-        // What the user hears: normalizer → limiter (VATSIM preset: -3 dB ceiling, 150 ms look-ahead)
+        // What the user hears: normalizer → limiter (-3 dB ceiling, a long 150 ms look-ahead)
         var norm = new Normalizer(src, targetDb: -18f);
         var chain = new BrickWallLimiter(norm, ceilingDb: -3f, lookaheadMs: 150f, releaseMs: 200f);
         var outp = Signal.Pull(chain, Rate * 6);

@@ -203,6 +203,7 @@ public sealed class PipeServer : IDisposable
     private JsonObject ConfigJson(Settings s)
     {
         var o = ConfigRules.ToJson(s);
+        foreach (var f in ConfigRules.InternalFields) o.Remove(f);
         o[ConfigRules.StartWithWindows] = _ctl.StartWithWindows;
         return o;
     }

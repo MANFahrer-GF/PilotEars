@@ -41,6 +41,12 @@ public sealed class PilotEarsController : IDisposable
     private int _meterBusy;
     private volatile bool _disposed;
     private int _runId;            // +1 per successful start: stale device-loss events are ignored
+    private long _latencyRestartAt;   // TickCount64 from which a buffer change may restart the audio; 0 = none
+    private long _quietSince;         // TickCount64 since the input is quiet; 0 = radio audio right now
+    internal const int LatencyRestartDelayMs = 600;
+    internal const int RadioPauseMs = 300;
+    /// <summary>Below this input envelope (≈ -50 dBFS) the frequency counts as quiet.</summary>
+    internal const float QuietEnvelope = 0.003f;
     private bool _duckerForTest;   // ducker loop started only for testDucking (engine off)
     private readonly IAutoStart _autoStart;
     private readonly SemaphoreSlim _toneLock = new(1, 1);
@@ -63,6 +69,7 @@ public sealed class PilotEarsController : IDisposable
         _cfg.CustomPresets ??= new();   // a hand-edited file may say null
         _cfg.CustomPresets.RemoveAll(p => p is null);
         _cfg.ExtraClientPrograms = VatsimClients.Clean(_cfg.ExtraClientPrograms);   // a hand-edited file may hold anything
+        bool migrated = Presets.MigrateOldVatsim(_cfg);
         _vpilotProbe = vpilotProbe ?? (() => DetectVPilot(_cfg.ExtraClientPrograms));
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
@@ -86,6 +93,7 @@ public sealed class PilotEarsController : IDisposable
         _watchTimer = new Timer(_ => WatchTick(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
         _meterTimer = new Timer(_ => MeterTick(), null, 33, 33);
         _saveTimer = new Timer(_ => _worker.Post(SaveNow), null, Timeout.Infinite, Timeout.Infinite);
+        if (migrated) _worker.Invoke(SaveNow);   // after the timers: SaveNow stops the save timer
     }
 
     // ═══════════════════════════ read-only state ═══════════════════════════
@@ -190,6 +198,8 @@ public sealed class PilotEarsController : IDisposable
         Interlocked.Increment(ref _runId);
         _state = EngineState.Running;
         _lastError = null;
+        // this start already uses the current buffer: a pending buffer restart is done
+        Volatile.Write(ref _latencyRestartAt, 0);
     }
 
     private void StopCore()
@@ -200,6 +210,7 @@ public sealed class PilotEarsController : IDisposable
         try { _outDev?.Dispose(); } catch { }
         _inDev = _outDev = null;
         _ducking = false;
+        Volatile.Write(ref _quietSince, 0);   // a pause measured before the stop says nothing about the next run
         _engine.Bypass = false;   // stopped or lost: nothing to compare, never report "original" on
     }
 
@@ -288,6 +299,11 @@ public sealed class PilotEarsController : IDisposable
         RecomputeActivePreset();
 
         bool devicesChanged = !SameId(old.InputDeviceId, next.InputDeviceId) || !SameId(old.OutputDeviceId, next.OutputDeviceId);
+        // The buffer is fixed when the audio opens: a new value takes effect with a
+        // restart. Done shortly after the last change (a slider drag changes it many
+        // times) and only in a radio pause, so nobody hears the gap (MeterTick).
+        if (old.LatencyMs != next.LatencyMs && _engine.IsRunning && !devicesChanged)
+            Volatile.Write(ref _latencyRestartAt, Environment.TickCount64 + LatencyRestartDelayMs);
         if (devicesChanged && _engine.IsRunning)
         {
             // switch devices on the fly — a brief gap, like changing tracks
@@ -334,7 +350,7 @@ public sealed class PilotEarsController : IDisposable
             if (builtin is { } m)
             {
                 (s.NormalizerTargetDb, s.LimiterCeilingDb, s.LimiterReleaseMs, s.LimiterLookaheadMs) = (m.Target, m.Ceiling, m.Release, m.Lookahead);
-                if (!float.IsNaN(m.Latency)) s.LatencyMs = (int)m.Latency;   // used from the next start
+                if (!float.IsNaN(m.Latency)) s.LatencyMs = (int)m.Latency;   // running audio restarts in the next radio pause
             }
             else
             {
@@ -533,6 +549,7 @@ public sealed class PilotEarsController : IDisposable
                 _worker.Post(Publish);
             }
             if (!_engine.IsRunning) return;
+            CheckLatencyRestart(Environment.TickCount64, !_engine.IsReceiving || _engine.CurrentInputEnvelope < QuietEnvelope);
             // max-hold since the last tick → no peak is ever missed
             var snap = new MeterSnapshot(
                 MeterSnapshot.ToDb(_engine.TakeInputPeak()),
@@ -550,6 +567,53 @@ public sealed class PilotEarsController : IDisposable
     }
 
     // ═══════════════════════════ vPilot / reconnect ═══════════════════════════
+
+    /// <summary>
+    /// A buffer change may restart the audio: it has settled (<paramref name="due"/> reached,
+    /// 0 = nothing pending) and the frequency has been quiet for <see cref="RadioPauseMs"/>
+    /// (<paramref name="quietSince"/>, 0 = radio audio right now).
+    /// </summary>
+    internal static bool LatencyRestartDue(long now, long due, long quietSince) =>
+        due != 0 && now >= due && quietSince != 0 && now - quietSince >= RadioPauseMs;
+
+    /// <summary>Restarts the audio for a changed buffer once the change has settled and the radio is quiet.</summary>
+    internal void CheckLatencyRestart(long now, bool quiet)
+    {
+        if (!quiet) { Volatile.Write(ref _quietSince, 0); }
+        else if (Volatile.Read(ref _quietSince) == 0) Volatile.Write(ref _quietSince, now);
+        long due = Volatile.Read(ref _latencyRestartAt);
+        if (!LatencyRestartDue(now, due, Volatile.Read(ref _quietSince))) return;
+        if (Interlocked.CompareExchange(ref _latencyRestartAt, 0, due) != due) return;   // a newer change came in
+        Interlocked.Increment(ref _latencyRestarts);
+        _worker.Post(RestartForLatency);
+    }
+
+    private long _latencyRestarts;
+    /// <summary>How often a buffer change restarted the audio (tests).</summary>
+    internal long LatencyRestarts => Interlocked.Read(ref _latencyRestarts);
+
+    /// <summary>Test hook: a buffer change is pending from <paramref name="at"/> on, as if made while running.</summary>
+    internal void ScheduleLatencyRestartForTest(long at) => Volatile.Write(ref _latencyRestartAt, at);
+
+    private void RestartForLatency()
+    {
+        if (_disposed || _state != EngineState.Running || !_engine.IsRunning) return;
+        StopCore();
+        try
+        {
+            _state = EngineState.Off;
+            StartCore();
+        }
+        catch (ControllerException ex)
+        {
+            // Not a stop the pilot asked for: keep trying like after a device loss (WatchTick, every 2 s).
+            _state = EngineState.Reconnecting;
+            _reconnectAttempts = 0;
+            _lastError = new(ex.Code, ex.Message);
+            Error?.Invoke(_lastError);
+        }
+        Publish();
+    }
 
     private void WatchTick()
     {

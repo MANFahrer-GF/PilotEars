@@ -696,7 +696,7 @@ public partial class MainWindow : Window
     {
         UpdateLabels();
         int v = (int)LatencySlider.Value;
-        Set(s => s.LatencyMs = v);   // used from the next start
+        Set(s => s.LatencyMs = v);   // running audio restarts in the next radio pause
     }
 
     private void TargetSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

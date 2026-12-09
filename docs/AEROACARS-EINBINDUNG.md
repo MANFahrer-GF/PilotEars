@@ -162,7 +162,7 @@ Ergänzungen zu diesem Entwurf:
   wer 5 s nichts liest, wird getrennt. Neuer Fehlercode `shutting_down`.
 - **Neuer Befehl `showWindow`** (öffnet das Fenster der laufenden Instanz; so
   öffnet auch ein zweiter Programmstart das Fenster).
-- **`latencyMs`** wirkt ab dem nächsten Start (wie im Fenster).
+- **`latencyMs`** wirkt ab 2.0.2 im laufenden Betrieb: Etwa 600 ms nach der letzten Änderung startet PilotEars die Audio-Kette in einer Funkpause (300 ms leise) neu, wie im Fenster. Gilt auch für `applyPreset` mit anderem Puffer.
 - **Meter:** Pegel in dBFS mit Untergrenze −120 (nie unendlich),
   `limiterReductionDb` ≤ 0, `discordLevel` = verbleibende Discord-Lautstärke 0..1.
   Spitzen werden zwischen zwei Ereignissen gehalten.

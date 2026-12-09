@@ -14,6 +14,11 @@ PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …)
 
 **Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
+### Was ist neu in 2.0.2
+
+- **VATSIM-Modus mit kurzer Verzögerung:** etwa 70 ms statt etwa 320 ms (Look-ahead 10 ms, Puffer 60 ms), damit du beim Live-Funk niemandem auf die Frequenz trittst. Wer den alten VATSIM-Modus unverändert nutzte, bekommt die neuen Werte einmalig.
+- **Puffer greift sofort:** Eine Änderung am Puffer wirkt in der nächsten Funkpause, ohne Aus und Ein.
+
 ### Was ist neu in 2.0
 
 - **Neue Oberfläche:** ein großer Start-Knopf, Status oben, Live-Kurve „was ankommt / was du hörst“, Modi mit Erklärung beim Drüberfahren
@@ -91,6 +96,11 @@ PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and 
 **No drivers, no virtual cables** – PilotEars uses Windows WASAPI loopback.
 
 ![PilotEars 2.0](docs/screenshot-en.png)
+
+### What's new in 2.0.2
+
+- **VATSIM mode with a short delay:** about 70 ms instead of about 320 ms (look-ahead 10 ms, buffer 60 ms), so you don't step on transmissions in live radio. If you used the old VATSIM mode unchanged, you get the new values once.
+- **Buffer applies right away:** a buffer change takes effect in the next radio pause, no off and on needed.
 
 ### What's new in 2.0
 

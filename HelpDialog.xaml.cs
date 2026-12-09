@@ -56,7 +56,7 @@ public partial class HelpDialog : Window
         (null, "'Start automatically' also reacts to these programs. Missing one? Fine-tuning → '+ Add program (.exe)'."),
 
         ((string?)"H2", "Modes"),
-        (null, "VATSIM (recommended): smooth and even. Target -18 dB, look-ahead 150 ms, buffer 170 ms."),
+        (null, "VATSIM (recommended): smooth and even, short delay for live talk. Target -18 dB, look-ahead 10 ms, buffer 60 ms."),
         (null, "Live: lowest delay. Target -15 dB, look-ahead 5 ms."),
         (null, "Punchy: maximum clarity for weak signals. Target -12 dB, fast release."),
         (null, "Natural: gentle levelling only, no look-ahead."),
@@ -84,7 +84,7 @@ public partial class HelpDialog : Window
         ((string?)"H3", "Discord doesn't get quieter"),
         (null, "Try 'Test' first. If Test works but real radio doesn't, lower 'Discord trigger level' under Fine-tuning. If Test doesn't work either, click Find while Discord is playing."),
         ((string?)"H3", "Audio is choppy"),
-        (null, "Fine-tuning → raise Buffer to 60 or 100 ms. Applies on the next start."),
+        (null, "Fine-tuning → raise Buffer to 100 or 150 ms. Takes effect in the next radio pause."),
         ((string?)"H3", "I hear clicks on loud transmissions"),
         (null, "Fine-tuning → raise Look-ahead (e.g. 5 → 20 ms). The limiter catches peaks more cleanly."),
     };
@@ -116,7 +116,7 @@ public partial class HelpDialog : Window
         (null, "„Automatisch starten“ reagiert auch auf diese Programme. Fehlt eins? Feintuning → „+ Programm hinzufügen (.exe)“."),
 
         ((string?)"H2", "Modi"),
-        (null, "VATSIM (empfohlen): ruhig und gleichmäßig. Ziel -18 dB, Look-ahead 150 ms, Puffer 170 ms."),
+        (null, "VATSIM (empfohlen): ruhig und gleichmäßig, kurze Verzögerung für Live-Funk. Ziel -18 dB, Look-ahead 10 ms, Puffer 60 ms."),
         (null, "Live: kleinste Verzögerung. Ziel -15 dB, Look-ahead 5 ms."),
         (null, "Kräftig: maximal verständlich bei schwachem Funk. Ziel -12 dB, schnelles Release."),
         (null, "Natürlich: nur sanft angleichen, ohne Look-ahead."),
@@ -144,7 +144,7 @@ public partial class HelpDialog : Window
         ((string?)"H3", "Discord wird nicht leiser"),
         (null, "Erst „Test“ probieren. Klappt Test, echter Funk aber nicht: unter Feintuning die Discord-Auslöseschwelle senken. Klappt auch Test nicht: „Finden“ klicken, während Discord etwas abspielt."),
         ((string?)"H3", "Ton ist abgehackt"),
-        (null, "Feintuning → Puffer auf 60 oder 100 ms erhöhen. Gilt ab dem nächsten Start."),
+        (null, "Feintuning → Puffer auf 100 oder 150 ms erhöhen. Greift in der nächsten Funkpause."),
         ((string?)"H3", "Knacken bei lauten Funksprüchen"),
         (null, "Feintuning → Look-ahead erhöhen (z. B. 5 → 20 ms). Der Limiter erwischt Spitzen dann sauberer."),
     };

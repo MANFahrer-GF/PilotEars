@@ -34,6 +34,10 @@ public sealed class Settings
     // More programs that count as a VATSIM client for auto-engage (exe names without ".exe").
     public List<string> ExtraClientPrograms { get; set; } = new();
 
+    // 2.0.2: the old VATSIM mode (≈ 320 ms delay) was moved to the new one once.
+    // Set after that single check, so values a user picks later are never reset.
+    public bool VatsimDelayMigrated { get; set; } = false;
+
     // Minimize to system tray instead of taskbar.
     public bool MinimizeToTray { get; set; } = false;
 

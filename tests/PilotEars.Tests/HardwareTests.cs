@@ -317,6 +317,49 @@ public class HardwareTests
         }
     }
 
+    // 2.0.2: a buffer change while running restarts the chain in a radio pause (silent
+    // source = pause), exactly once; a stop/start in between makes it unnecessary.
+    [HardwareFact]
+    public void Buffer_change_takes_effect_while_running_on_real_devices()
+    {
+        var source = FindRender(SourceName);
+        var output = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        var dir = Path.Combine(Path.GetTempPath(), "pilotears-hwbuf-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        new Settings { DuckEnabled = false, InputDeviceId = source.ID, OutputDeviceId = output.ID, LatencyMs = 60, VatsimDelayMigrated = true }.Save(path);
+        using var ctl = new Control.PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
+        try
+        {
+            Assert.True(ctl.Start().Running);
+            Assert.Equal(30, ctl.Engine.Bridge!.TargetMs, 1);
+
+            ctl.UpdateConfig(s => s.LatencyMs = 10);
+            var sw = Stopwatch.StartNew();
+            while (ctl.LatencyRestarts == 0 && sw.Elapsed < TimeSpan.FromSeconds(5)) Thread.Sleep(50);
+            Thread.Sleep(300);   // the restart itself runs on the worker
+            _log.WriteLine($"restart after {sw.ElapsedMilliseconds} ms, latency now {ctl.Status.LatencyMs} ms");
+            Assert.Equal(1, ctl.LatencyRestarts);
+            Assert.Equal(Control.EngineState.Running, ctl.State);
+            Assert.Equal(25, ctl.Engine.Bridge!.TargetMs, 1);        // new buffer in use, no off/on
+            Thread.Sleep(2000);
+            Assert.Equal(1, ctl.LatencyRestarts);                    // no second restart
+
+            ctl.UpdateConfig(s => s.LatencyMs = 60);
+            ctl.Stop();
+            Assert.True(ctl.Start().Running);                        // already uses 60
+            Thread.Sleep(2000);
+            Assert.Equal(1, ctl.LatencyRestarts);                    // the pending restart was dropped
+            Assert.Equal(30, ctl.Engine.Bridge!.TargetMs, 1);
+            Assert.False(ctl.Stop().Running);
+        }
+        finally
+        {
+            ctl.Dispose();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     [HardwareFact]
     public async Task Pipe_bypass_and_test_tone_on_real_devices()
     {

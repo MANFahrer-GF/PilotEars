@@ -115,6 +115,107 @@ public class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void Vatsim_mode_keeps_the_delay_short_for_live_talk()
+    {
+        // ≈ buffer + look-ahead: 60 + 10 = 70 ms (2.0.1: 170 + 150 = 320 ms)
+        var m = Presets.Builtin("VATSIM")!.Value;
+        Assert.True(m.Latency + m.Lookahead <= 80, $"VATSIM delay {m.Latency + m.Lookahead} ms");
+    }
+
+    [Fact]
+    public void Untouched_old_vatsim_settings_move_to_the_new_mode_on_load()
+    {
+        var old = new Settings { DuckEnabled = false, NormalizerTargetDb = -18, LimiterCeilingDb = -3, LimiterReleaseMs = 200, LimiterLookaheadMs = 150, LatencyMs = 170 };
+        using var ctl = Create(old);
+        Assert.Equal(10f, ctl.Config.LimiterLookaheadMs);
+        Assert.Equal(60, ctl.Config.LatencyMs);
+        Assert.Equal("VATSIM", ctl.ActivePreset);
+        // saved right at load (before any Dispose, which saves anyway): a crash keeps it
+        var onDisk = Settings.Load(SettingsPath);
+        Assert.Equal(60, onDisk.LatencyMs);
+        Assert.True(onDisk.VatsimDelayMigrated);
+    }
+
+    [Fact]
+    public void Old_values_picked_again_after_the_migration_stay()
+    {
+        var chosen = new Settings { DuckEnabled = false, NormalizerTargetDb = -18, LimiterCeilingDb = -3, LimiterReleaseMs = 200, LimiterLookaheadMs = 150, LatencyMs = 170, VatsimDelayMigrated = true };
+        using var ctl = Create(chosen);
+        Assert.Equal(150f, ctl.Config.LimiterLookaheadMs);
+        Assert.Equal(170, ctl.Config.LatencyMs);
+    }
+
+    [Fact]
+    public void The_migration_marker_cannot_be_reset_from_outside()
+    {
+        using var ctl = Create();
+        Assert.True(ctl.Config.VatsimDelayMigrated);
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["vatsimDelayMigrated"] = false })));
+        ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -16 });   // other fields keep it
+        Assert.True(ctl.Config.VatsimDelayMigrated);
+    }
+
+    [Fact]
+    public void Buffer_restart_waits_for_settling_and_a_radio_pause_and_runs_once()
+    {
+        using var ctl = Create();
+        ctl.ScheduleLatencyRestartForTest(1000);
+        ctl.CheckLatencyRestart(900, quiet: true);    // not settled
+        ctl.CheckLatencyRestart(1000, quiet: false);  // radio audio
+        ctl.CheckLatencyRestart(1100, quiet: true);   // pause starts
+        ctl.CheckLatencyRestart(1399, quiet: true);   // 299 ms quiet
+        Assert.Equal(0, ctl.LatencyRestarts);
+        ctl.CheckLatencyRestart(1400, quiet: true);   // 300 ms quiet
+        Assert.Equal(1, ctl.LatencyRestarts);
+        ctl.CheckLatencyRestart(2000, quiet: true);   // nothing pending any more
+        Assert.Equal(1, ctl.LatencyRestarts);
+    }
+
+    [Fact]
+    public void Radio_audio_in_between_restarts_the_pause()
+    {
+        using var ctl = Create();
+        ctl.ScheduleLatencyRestartForTest(1000);
+        ctl.CheckLatencyRestart(1000, quiet: true);
+        ctl.CheckLatencyRestart(1200, quiet: false);  // someone talks
+        ctl.CheckLatencyRestart(1250, quiet: true);
+        ctl.CheckLatencyRestart(1500, quiet: true);   // only 250 ms since the talk
+        Assert.Equal(0, ctl.LatencyRestarts);
+        ctl.CheckLatencyRestart(1550, quiet: true);
+        Assert.Equal(1, ctl.LatencyRestarts);
+    }
+
+    [Fact]
+    public void A_stop_forgets_the_measured_pause()
+    {
+        using var ctl = Create();
+        ctl.ScheduleLatencyRestartForTest(1000);
+        ctl.CheckLatencyRestart(1000, quiet: true);   // quiet since 1000
+        ctl.Stop();                                   // the pause before a stop says nothing
+        ctl.CheckLatencyRestart(5000, quiet: true);   // a new pause begins here
+        Assert.Equal(0, ctl.LatencyRestarts);
+    }
+
+    [Fact]
+    public void Hand_tuned_settings_are_not_migrated()
+    {
+        // same as old VATSIM but a buffer the user picked himself
+        var mine = new Settings { DuckEnabled = false, NormalizerTargetDb = -18, LimiterCeilingDb = -3, LimiterReleaseMs = 200, LimiterLookaheadMs = 150, LatencyMs = 120 };
+        using var ctl = Create(mine);
+        Assert.Equal(150f, ctl.Config.LimiterLookaheadMs);
+        Assert.Equal(120, ctl.Config.LatencyMs);
+    }
+
+    [Theory]
+    [InlineData(1000, 0, 500, false)]     // nothing pending
+    [InlineData(1000, 1200, 500, false)]  // change not settled yet (slider still moving)
+    [InlineData(1000, 900, 0, false)]     // radio audio right now
+    [InlineData(1000, 900, 800, false)]   // quiet only 200 ms
+    [InlineData(1000, 900, 700, true)]    // settled and quiet 300 ms
+    public void Buffer_change_restarts_only_when_settled_and_in_a_radio_pause(long now, long due, long quietSince, bool restart) =>
+        Assert.Equal(restart, PilotEarsController.LatencyRestartDue(now, due, quietSince));
+
+    [Fact]
     public void Presets_apply_track_and_clear()
     {
         using var ctl = Create();
@@ -124,8 +225,8 @@ public class ControllerTests : IDisposable
         Assert.Equal("VATSIM", ctl.ActivePreset);
         Assert.False(ctl.ActivePresetIsCustom);
         Assert.Equal(-18f, ctl.Config.NormalizerTargetDb);
-        Assert.Equal(150f, ctl.Config.LimiterLookaheadMs);
-        Assert.Equal(170, ctl.Config.LatencyMs);
+        Assert.Equal(10f, ctl.Config.LimiterLookaheadMs);
+        Assert.Equal(60, ctl.Config.LatencyMs);
 
         ctl.UpdateConfig(s => s.NormalizerTargetDb = -20);   // hand-tuned: no longer VATSIM
         Assert.Null(ctl.ActivePreset);
@@ -518,6 +619,7 @@ public class PipeServerTests : IDisposable
         using var c = new TestClient(_pipeName);
         var cfg = await c.Call("getConfig");
         Assert.False(cfg["result"]!["startWithWindows"]!.GetValue<bool>());
+        Assert.False(cfg["result"]!.AsObject().ContainsKey("vatsimDelayMigrated"));   // internal, not API
 
         var set = await c.Call("setConfig", new JsonObject { ["startWithWindows"] = true });
         Assert.True(set["ok"]!.GetValue<bool>());
