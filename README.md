@@ -1,143 +1,153 @@
 # PilotEars
 
-**Echtzeit-Audio-Polishing für VATSIM vPilot / xPilot · Real-time audio polishing for VATSIM vPilot / xPilot**
+**Klarer VATSIM-Funk · Clear VATSIM radio** — für vPilot / xPilot
 
-[🇩🇪 Deutsch](#-deutsch) · [🇬🇧 English](#-english)
+[🇩🇪 Deutsch](#-deutsch) · [🇬🇧 English](#-english) · [⬇️ Download](https://github.com/MANFahrer-GF/PilotEars/releases/latest)
 
-![PilotEars Screenshot](docs/screenshot.png)
+![PilotEars 2.0 – vorher und nachher · before and after](docs/before-after.png)
 
 ---
 
 ## 🇩🇪 Deutsch
 
-PilotEars sitzt zwischen vPilot/xPilot und deinem Headset. Es gleicht leise und laute Piloten an, kappt plötzliche Peaks, kann ATC-Audio im Panorama platzieren und senkt Discord automatisch wenn ATC spricht — damit du auf VATSIM fliegen kannst ohne dass dir bei jedem Funkspruch das Trommelfell wegfliegt.
+PilotEars sitzt zwischen vPilot/xPilot und deinem Headset. Leise Piloten werden lauter, laute leiser, plötzliche Spitzen werden abgefangen – und Discord wird automatisch leiser, sobald jemand auf der Frequenz spricht. Du drehst nie wieder am Lautstärkeregler.
 
-**Keine Treiber, keine virtuellen Kabel** — nutzt Windows WASAPI-Loopback.
+**Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
-### Features
+### Was ist neu in 2.0
 
-- **Normalisierung (AGC)** — leise Piloten hoch, laute runter. Default-Ziel -18 dB (Broadcast-Standard).
-- **Brick-Wall-Limiter** — Peak-Ceiling mit optionalem Look-ahead. Keine Knacker bei Schreiern.
-- **Panorama** — ATC frei von links nach rechts platzieren.
-- **Discord Auto-Ducking** — automatische Mechanik-Wahl: spielt Discord auf demselben Gerät wie der PilotEars-Ausgang, wird per-App-Volume gesenkt; auf separatem Gerät (z.B. Anker, Jabra, Yealink) wird der Geräte-Master gemutet/abgesenkt. Discord wird **niemals** in den PilotEars-Output gemischt — kein doppeltes Discord.
-- **Live-Pegel-Anzeigen** — Eingang / AGC-Gain / Ausgang / Discord, 30 fps live.
-- **Vier Presets + eigene** — VATSIM (empfohlen, Katie-Referenz-Werte), Live (Low-Latency), Aggressive, Minimal. Eigene speichern mit dem +-Knopf.
-- **DE/EN** — komplett lokalisiert.
+- **Neue Oberfläche:** ein großer Start-Knopf, Status oben, Live-Kurve „was ankommt / was du hörst“, Modi mit Erklärung beim Drüberfahren
+- **Kompakte Leiste**, auf Wunsch immer über dem Simulator
+- **Neu gebauter Audio-Kern:** bleibt auch bei Geräten mit abweichendem Takt synchron, echter Look-ahead-Limiter
+- **API-Schnittstelle:** andere Programme auf deinem PC können PilotEars steuern ([Dokumentation](#fernsteuerung--remote-control-api))
+- **Kein .NET mehr nötig:** der Installer bringt alles mit
+
+![Kompakte Leiste](docs/screenshot-compact.png)
+
+### Funktionen
+
+- **Gleichmäßige Lautstärke** – leise Piloten hoch, laute runter, Ziel einstellbar (Standard −18 dB)
+- **Spitzen-Schutz** – Look-ahead-Limiter, nichts wird lauter als die eingestellte Decke
+- **Richtung** – Funk links, Mitte oder rechts, gut zum Unterscheiden von Discord
+- **Discord bei Funk leiser** – findet Discord auf allen Geräten; auf dem Headset wird nur Discord leiser, auf einem eigenen Lautsprecher (Anker, Jabra, Yealink …) das ganze Gerät. Discord läuft nie durch PilotEars, du hörst es nie doppelt
+- **Vier Modi + eigene** – VATSIM (empfohlen), Live (kleinste Verzögerung), Kräftig, Natürlich
+- **A/B-Vergleich** – „Halten: Original hören“ zeigt sofort den Unterschied
+- **Gerät weg?** PilotEars verbindet sich automatisch neu
+- **Deutsch / Englisch**
 
 ### Schnellstart
 
-1. **Ungenutztes Render-Gerät identifizieren** in Windows-Sound — irgendein Gerät das du nicht aktiv hörst (Realtek Digital Output, ungenutztes HDMI, ausgeschalteter Bluetooth-Speaker).
-2. **vPilot → Settings → Audio → Speaker Device** → dieses ungenutzte Gerät wählen.
-3. **PilotEars starten.** Einstellen:
-   - **Quelle** = das ungenutzte Gerät aus Schritt 1
-   - **Ausgabe** = dein echtes Headset / Lautsprecher
-   - **VATSIM**-Preset klicken
-4. **Start klicken.** vPilot-Audio fließt jetzt normalisiert + limitiert in dein Headset.
+1. **[PilotEars-win-Setup.exe](https://github.com/MANFahrer-GF/PilotEars/releases/latest)** herunterladen und starten. Updates kommen danach automatisch.
+2. **In vPilot** → Settings → Audio → Speaker Device: einen Ausgang wählen, den du nicht hörst (z. B. freier HDMI- oder Digitalausgang).
+3. **In PilotEars** unter „Geräte“: **Quelle** = dieser Ausgang, **Ausgabe** = dein Headset. „Funk kommt an“ zeigt, dass es klappt; „♪ Testton“ prüft das Headset.
+4. **START** drücken – fertig. Modus **VATSIM** ist voreingestellt.
 
-Für Discord-Ducking: Discord öffnen, irgendein Sound abspielen, **„Auto"**-Knopf neben dem Discord-Quelle-Dropdown klicken. PilotEars erkennt Discords Gerät automatisch und konfiguriert das Ducking. Mit **„Ducking testen"** verifizierst du dass Discord hörbar leiser wird.
+Discord leiser: Discord etwas abspielen lassen (z. B. Mikrofontest), **Finden** klicken, Schalter an. **Testen** macht Discord 2 Sekunden leiser.
 
-Der **„?"-Knopf** in der App öffnet einen ausführlichen Help-Dialog in DE/EN.
+Der **?**-Knopf in der App öffnet die ausführliche Hilfe.
 
 ### Voraussetzungen
 
 - Windows 10 / 11
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 - vPilot oder xPilot
-- Zwei verschiedene Audio-Render-Geräte
+- Zwei verschiedene Wiedergabegeräte (eins für vPilot, eins zum Hören)
 
 ### Selbst kompilieren
 
 ```powershell
 dotnet build PilotEars.csproj -c Release
 dotnet test tests/PilotEars.Tests          # Hardware-Tests zusätzlich mit $env:PILOTEARS_HW = "1"
-# Release ohne vorinstalliertes .NET (für AeroACARS-Nutzer):
-dotnet publish PilotEars.csproj -c Release -r win-x64 --self-contained true
+# eine einzelne exe, ohne vorinstalliertes .NET:
+dotnet publish PilotEars.csproj -c Release -r win-x64
 ```
 
-Output: `bin/Release/net10.0-windows/win-x64/publish/PilotEars.exe`
-
-Aufbau: `Core/` enthält Tonkette, Discord-Ducking, Einstellungen und den `PilotEarsController` (ohne WPF, ohne Fenster testbar); das Fenster ist nur Anzeige. Fernsteuerung siehe [Fernsteuerung / API](#fernsteuerung--remote-control-api).
+Aufbau: `Core/` enthält Tonkette, Discord-Ducking, Einstellungen und den `PilotEarsController` (ohne Fenster testbar); das Fenster ist nur Anzeige. Fernsteuerung siehe [API](#fernsteuerung--remote-control-api).
 
 ### Warum es das gibt
 
-VATSIM-Funk ist ungefiltert. Piloten senden mit allem zwischen -40 dB (Geflüster) und voller Übersteuerung (Schreier). Bei jedem Funkspruch am Lautstärkeregler zu drehen ist nervig. PilotEars macht das automatisch während du fliegst.
+VATSIM-Funk ist ungefiltert: Piloten senden zwischen Flüstern und voller Übersteuerung. Bei jedem Funkspruch am Regler zu drehen nervt. PilotEars macht das automatisch, während du fliegst.
 
-Inspiriert von Katies *KatiePilot Audio Normaliser* (closed-source-Binary) — gleiche Problemdomäne, komplett eigene Implementierung, mit Zusatzfeatures (Discord-Ducking, Pan, Presets, Live-Meter, Lokalisierung).
+Inspiriert von Katies *KatiePilot Audio Normaliser* (closed source) – gleiche Problemdomäne, komplett eigene Implementierung mit Zusatzfunktionen.
 
 ### Lizenz
 
-MIT — siehe [LICENSE](LICENSE).
+MIT – siehe [LICENSE](LICENSE).
 
 ---
 
 ## 🇬🇧 English
 
-PilotEars sits between vPilot/xPilot and your headset. It normalises quiet and loud pilots to a consistent level, hard-caps sudden peaks, optionally pans the radio audio, and automatically ducks Discord when ATC is speaking — so you can fly on VATSIM with Discord open and never get blasted out of your chair.
+PilotEars sits between vPilot/xPilot and your headset. Quiet pilots come up, loud ones come down, sudden peaks are caught – and Discord turns down automatically whenever someone talks on frequency. No more chasing the volume knob.
 
-**No drivers, no virtual cables** — uses Windows WASAPI loopback.
+**No drivers, no virtual cables** – PilotEars uses Windows WASAPI loopback.
+
+![PilotEars 2.0](docs/screenshot-en.png)
+
+### What's new in 2.0
+
+- **New interface:** one big start button, status at the top, live scope "incoming / what you hear", modes with hover explanations
+- **Compact strip**, optionally always on top of the simulator
+- **Rebuilt audio core:** stays in sync even with devices whose clocks drift, true look-ahead limiter
+- **API:** other programs on your PC can control PilotEars ([documentation](#fernsteuerung--remote-control-api))
+- **No .NET install needed:** the installer brings everything
 
 ### Features
 
-- **Normalizer (AGC)** — quiet pilots come up, loud ones come down. Target -18 dB by default (broadcast standard).
-- **Brick-wall limiter** — peak ceiling with optional look-ahead. No clicks on screamers.
-- **Pan** — place ATC anywhere from full-left to full-right.
-- **Discord auto-ducking** — auto-picks the mechanic: if Discord plays on the same device as PilotEars's output, per-app Windows volume is ducked; if it plays on a separate device (e.g. Anker, Jabra, Yealink speakerphone), that device's master is muted/lowered. Discord audio is **never** mixed into PilotEars's output — no double Discord.
-- **Live level meters** — input / AGC gain / output / Discord, all live at 30 fps.
-- **Four presets + custom presets** — VATSIM (recommended, Katie reference values), Live (low-latency), Aggressive, Minimal. Save your own with the `+` button.
-- **DE / EN** — fully localized.
+- **Even loudness** – quiet pilots up, loud ones down, adjustable target (default −18 dB)
+- **Peak protection** – look-ahead limiter, nothing gets louder than the ceiling
+- **Direction** – radio left, centre or right, handy to tell it apart from Discord
+- **Duck Discord during radio** – finds Discord on any device; on your headset only Discord gets quieter, on its own speaker (Anker, Jabra, Yealink …) the whole device. Discord never goes through PilotEars, you never hear it twice
+- **Four modes + your own** – VATSIM (recommended), Live (lowest delay), Punchy, Natural
+- **A/B compare** – "Hold to hear the original" shows the difference instantly
+- **Device lost?** PilotEars reconnects automatically
+- **German / English**
 
 ### Quick start
 
-1. **Pick an unused render device** in Windows Sound — any device you don't actively listen on (Realtek Digital Output, unused HDMI, off Bluetooth speaker).
-2. **vPilot → Settings → Audio → Speaker Device** → pick that unused device.
-3. **Launch PilotEars.** Set:
-   - **Source** = the unused device from step 1
-   - **Output** = your real headset / speakers
-   - Click the **VATSIM** preset
-4. **Click Start.** vPilot audio now flows through PilotEars into your headset, normalised and limited.
+1. Download and run **[PilotEars-win-Setup.exe](https://github.com/MANFahrer-GF/PilotEars/releases/latest)**. Updates arrive automatically afterwards.
+2. **In vPilot** → Settings → Audio → Speaker Device: pick an output you don't listen on (e.g. a spare HDMI or digital output).
+3. **In PilotEars** under "Devices": **Source** = that output, **Output** = your headset. "Radio audio is arriving" shows it works; "♪ Test tone" checks the headset.
+4. Press **START** – done. Mode **VATSIM** is preselected.
 
-For Discord ducking: open Discord, play any sound, click the **Auto** button next to the Discord-source dropdown. PilotEars auto-detects Discord's device and configures ducking. Use the **Test ducking** button to verify Discord audibly drops.
+Discord ducking: let Discord play something (e.g. the mic test), click **Find**, switch it on. **Test** turns Discord down for 2 seconds.
 
-The `?` button in the app opens a detailed help dialog in DE/EN.
+The **?** button in the app opens the detailed help.
 
 ### Requirements
 
 - Windows 10 / 11
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 - vPilot or xPilot
-- Two distinct audio render devices
+- Two distinct playback devices (one for vPilot, one to listen on)
 
 ### Build from source
 
 ```powershell
 dotnet build PilotEars.csproj -c Release
 dotnet test tests/PilotEars.Tests          # hardware tests too with $env:PILOTEARS_HW = "1"
-# release that needs no installed .NET (for AeroACARS users):
-dotnet publish PilotEars.csproj -c Release -r win-x64 --self-contained true
+# one single exe that needs no installed .NET:
+dotnet publish PilotEars.csproj -c Release -r win-x64
 ```
 
-Layout: `Core/` holds the audio chain, Discord ducking, settings and the `PilotEarsController` (no WPF, testable without a window); the window only displays. Remote control: see [Remote control (API)](#fernsteuerung--remote-control-api).
-
-Output: `bin/Release/net10.0-windows/win-x64/publish/PilotEars.exe`
+Layout: `Core/` holds the audio chain, Discord ducking, settings and the `PilotEarsController` (testable without a window); the window only displays. Remote control: see [API](#fernsteuerung--remote-control-api).
 
 ### Why this exists
 
-VATSIM radio is unfiltered. Pilots transmit anywhere from -40 dB (whispers) to peaking the digital ceiling (screamers). Chasing the volume slider every transmission is a chore. PilotEars does it automatically while you fly.
+VATSIM radio is unfiltered: pilots transmit anywhere between a whisper and full clipping. Chasing the volume knob every transmission is a chore. PilotEars does it automatically while you fly.
 
-Inspired by Katie's *KatiePilot Audio Normaliser* (closed-source binary) — same problem domain, completely independent implementation, with additional features (Discord ducking, pan, presets, live meters, localization).
+Inspired by Katie's *KatiePilot Audio Normaliser* (closed source) – same problem domain, completely independent implementation with additional features.
 
 ### License
 
-MIT — see [LICENSE](LICENSE).
+MIT – see [LICENSE](LICENSE).
 
 ---
 
 ## Fernsteuerung / Remote control (API)
 
-Andere Programme (z. B. AeroACARS) können PilotEars fernsteuern. · Other programs (e.g. AeroACARS) can drive PilotEars remotely.
+Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern. · Other programs on your PC (e.g. flight tools) can drive PilotEars remotely.
 
 - **Start:** `PilotEars.exe --headless` läuft ohne Fenster (Tray-Symbol mit „Fenster öffnen“). Es gibt immer nur **eine Instanz** pro Benutzer: ein zweiter Start öffnet das Fenster der laufenden Instanz. Fenster und Fernsteuerung bedienen denselben Zustand. · Runs without a window; one instance per user, a second start shows the running instance's window.
-- **Finden · Locate:** `HKCU\Software\PilotEars\InstallPath` (von installierten Versionen bei jedem Start geschrieben; Entwicklungs-Builds nur mit `--register`). Ersatz · fallback: `%LocalAppData%\PilotEars\current\PilotEars.exe`.
+- **Finden · Locate:** `HKCU\Software\PilotEars\InstallPath` (von installierten und portablen Versionen bei jedem Start geschrieben; selbst gebaute nur mit `--register`). Ersatz · fallback: `%LocalAppData%\PilotEars\current\PilotEars.exe`.
 - **Kanal · Channel:** Named Pipe `\\.\pipe\PilotEars.v1`, nur der aktuelle Windows-Benutzer, kein Netzwerk, bis zu 8 Clients gleichzeitig. Eine JSON-Nachricht pro Zeile (UTF-8, `\n`).
   - Anfrage · request: `{"id":1,"cmd":"start","args":{}}`
   - Antwort · reply: `{"id":1,"ok":true,"result":{…}}` oder · or `{"id":1,"ok":false,"error":{"code":"device_not_found","message":"…"}}`
