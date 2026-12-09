@@ -37,6 +37,24 @@ public static class VatsimClients
         return name.Trim();
     }
 
+    /// <summary>
+    /// A hand-edited list made usable: names normalized, invalid ones and
+    /// duplicates dropped, at most 20 – so it always passes validation.
+    /// </summary>
+    public static List<string> Clean(IEnumerable<string?>? names)
+    {
+        var result = new List<string>();
+        foreach (var raw in names ?? Array.Empty<string?>())
+        {
+            var n = NormalizeProgram(raw);
+            if (n.Length is 0 or > 64 || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+            if (result.Contains(n, StringComparer.OrdinalIgnoreCase)) continue;
+            result.Add(n);
+            if (result.Count == 20) break;
+        }
+        return result;
+    }
+
     /// <param name="extra">Programs the user added (process names, exact match).</param>
     public static bool IsVatsimClient(string processName, IEnumerable<string>? extra = null)
     {

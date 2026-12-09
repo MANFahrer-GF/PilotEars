@@ -243,7 +243,7 @@ public partial class App : System.Windows.Application
         var info = typeof(App).Assembly
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
-        return (info ?? "2.0.0").Split('+')[0];   // not installed (portable / built here)
+        return (info ?? typeof(App).Assembly.GetName().Version?.ToString(3) ?? "?").Split('+')[0];   // not installed (portable / built here)
     }
 
     // ═══════════════════════════ crash safety / updates ═══════════════════════════

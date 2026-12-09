@@ -62,8 +62,7 @@ public sealed class PilotEarsController : IDisposable
         _cfg = Settings.Load(_settingsPath);
         _cfg.CustomPresets ??= new();   // a hand-edited file may say null
         _cfg.CustomPresets.RemoveAll(p => p is null);
-        _cfg.ExtraClientPrograms ??= new();
-        _cfg.ExtraClientPrograms.RemoveAll(string.IsNullOrWhiteSpace);
+        _cfg.ExtraClientPrograms = VatsimClients.Clean(_cfg.ExtraClientPrograms);   // a hand-edited file may hold anything
         _vpilotProbe = vpilotProbe ?? (() => DetectVPilot(_cfg.ExtraClientPrograms));
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
@@ -587,16 +586,20 @@ public sealed class PilotEarsController : IDisposable
     // any VATSIM pilot or controller voice client (the name stays for API compatibility)
     private static bool DetectVPilot(IReadOnlyList<string> extra)
     {
-        foreach (var p in System.Diagnostics.Process.GetProcesses())
+        var all = System.Diagnostics.Process.GetProcesses();
+        try
         {
-            try
+            foreach (var p in all)
             {
-                if (VatsimClients.IsVatsimClient(p.ProcessName, extra)) return true;
+                try { if (VatsimClients.IsVatsimClient(p.ProcessName, extra)) return true; }
+                catch { /* process just ended */ }
             }
-            catch { }
-            finally { p.Dispose(); }
+            return false;
         }
-        return false;
+        finally
+        {
+            foreach (var p in all) p.Dispose();
+        }
     }
 
     // ═══════════════════════════ status ═══════════════════════════

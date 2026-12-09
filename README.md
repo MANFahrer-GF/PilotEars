@@ -193,7 +193,7 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 
 - **`customPresets`** wird mit `setConfig` immer als ganze Liste ersetzt · is always replaced as a whole list: lesen, ändern, ganz zurückschicken · read, change, send back whole. `null` → `invalid_value`.
 - **`startWithWindows`** steht nicht in `settings.json`, sondern ist PilotEars' eigener Eintrag unter `HKCU\…\CurrentVersion\Run` · is PilotEars' own Run-key entry. Lehnt Windows ab · refused by Windows → `internal_error`, nichts geändert · nothing changed.
-- **`extraClientPrograms`**: weitere Programme für „Automatisch starten“, als exe-Namen ohne Pfad und ohne `.exe` (`["MyRadio"]`), höchstens 20 · more programs for auto-start, exe names without path and `.exe`, at most 20.
+- **`extraClientPrograms`**: weitere Programme für „Automatisch starten“, als exe-Namen ohne Pfad und ohne `.exe` (`["MyRadio"]`), je 1–64 Zeichen, eindeutig, höchstens 20; immer als ganze Liste · more programs for auto-start, exe names without path and `.exe`, 1–64 characters each, unique, at most 20; always the whole list.
 - **`setBypass`** gilt bis `{"on":false}`, bis `stop` oder bis der Client die Verbindung trennt · lasts until switched off, `stop` or the client disconnects.
 
 **Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`

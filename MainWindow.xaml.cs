@@ -895,7 +895,12 @@ public partial class MainWindow : Window
         };
         if (dlg.ShowDialog(this) != true) return;
         var name = VatsimClients.NormalizeProgram(dlg.FileName);
-        if (string.IsNullOrEmpty(name) || VatsimClients.IsVatsimClient(name, Cfg.ExtraClientPrograms)) return;   // already known
+        if (string.IsNullOrEmpty(name)) return;
+        if (VatsimClients.IsVatsimClient(name, Cfg.ExtraClientPrograms))
+        {
+            MessageBox.Show(this, Loc.F("programKnown", name + ".exe"), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         if (Set(s => s.ExtraClientPrograms.Add(name), saveNow: true)) RebuildExtraPrograms();
     }
 
@@ -940,6 +945,7 @@ public partial class MainWindow : Window
         if (UpdateBanner.Visibility == Visibility.Visible) UpdateBanner.Content = Loc.T("updateReady");
         UpdateModeTexts();
         RebuildPresetButtons();
+        RebuildExtraPrograms();
         App.Current.UpdateTray();
         UpdateLabels();
         if (DiscordSourceBox.ItemsSource is List<DeviceItem> items && items.Count > 0 && items[0].Id == "")

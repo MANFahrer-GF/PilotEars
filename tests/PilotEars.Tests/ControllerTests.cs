@@ -620,4 +620,15 @@ public class ExtraClientProgramsTests : IDisposable
         Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = new JsonArray("") })));
         Assert.Equal(new[] { "MyRadio", "Other Tool" }, ctl.Config.ExtraClientPrograms);
     }
+
+    [Fact]
+    public void A_hand_edited_list_is_cleaned_on_load_and_stays_editable()
+    {
+        var path = Path.Combine(_dir, "settings.json");
+        File.WriteAllText(path, """{ "DuckEnabled": false, "ExtraClientPrograms": ["MyRadio.exe", "myradio", "", null, "C:\\x\\Tool.exe", "bad|name"] }""");
+        using var ctl = new PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
+        Assert.Equal(new[] { "MyRadio", "Tool" }, ctl.Config.ExtraClientPrograms);
+        ctl.UpdateConfig(s => s.ExtraClientPrograms.Add("Third"));   // not blocked by old entries
+        Assert.Equal(3, ctl.Config.ExtraClientPrograms.Count);
+    }
 }
