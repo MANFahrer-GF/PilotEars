@@ -1,6 +1,6 @@
 # PilotEars
 
-**Klarer VATSIM-Funk · Clear VATSIM radio** — für vPilot / xPilot
+**Klarer VATSIM-Funk · Clear VATSIM radio** — für Piloten und Lotsen · for pilots and controllers
 
 [🇩🇪 Deutsch](#-deutsch) · [🇬🇧 English](#-english) · [⬇️ Download](https://github.com/MANFahrer-GF/PilotEars/releases/latest)
 
@@ -10,7 +10,7 @@
 
 ## 🇩🇪 Deutsch
 
-PilotEars sitzt zwischen vPilot/xPilot und deinem Headset. Leise Piloten werden lauter, laute leiser, plötzliche Spitzen werden abgefangen – und Discord wird automatisch leiser, sobald jemand auf der Frequenz spricht. Du drehst nie wieder am Lautstärkeregler.
+PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …) und deinem Headset. Leise Piloten werden lauter, laute leiser, plötzliche Spitzen werden abgefangen – und Discord wird automatisch leiser, sobald jemand auf der Frequenz spricht. Du drehst nie wieder am Lautstärkeregler.
 
 **Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
@@ -46,10 +46,19 @@ Discord leiser: Discord etwas abspielen lassen (z. B. Mikrofontest), **Finden** 
 
 Der **?**-Knopf in der App öffnet die ausführliche Hilfe.
 
+### Für Lotsen
+
+PilotEars funktioniert mit jedem Programm, bei dem du das Ausgabegerät wählen kannst – also auch auf der Lotsen-Seite mit **TrackAudio** (z. B. zu EuroScope oder VRC), dem **Audio for VATSIM Standalone Client**, **VectorAudio** sowie **vatSys** und **CRC** mit eingebautem Funk:
+
+1. Im Funkprogramm als **Headset-/Lautsprecher-Ausgang** einen ungenutzten Ausgang wählen (Mikrofon bleibt, wie es ist).
+2. In PilotEars diesen Ausgang als **Quelle**, dein Headset als **Ausgabe** wählen, **START**.
+
+**vACS** (Gespräche zwischen Lotsen) kann auf dem echten Headset bleiben oder ebenfalls über PilotEars laufen. „Automatisch starten“ reagiert auf alle diese Programme. Fehlt eins, fügst du es unter Feintuning → „+ Programm hinzufügen (.exe)“ selbst hinzu.
+
 ### Voraussetzungen
 
 - Windows 10 / 11
-- vPilot oder xPilot
+- vPilot, xPilot oder swift – oder als Lotse TrackAudio, AFV, VectorAudio, vatSys, CRC
 - Zwei verschiedene Wiedergabegeräte (eins für vPilot, eins zum Hören)
 
 ### Selbst kompilieren
@@ -77,7 +86,7 @@ MIT – siehe [LICENSE](LICENSE).
 
 ## 🇬🇧 English
 
-PilotEars sits between vPilot/xPilot and your headset. Quiet pilots come up, loud ones come down, sudden peaks are caught – and Discord turns down automatically whenever someone talks on frequency. No more chasing the volume knob.
+PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and your headset. Quiet pilots come up, loud ones come down, sudden peaks are caught – and Discord turns down automatically whenever someone talks on frequency. No more chasing the volume knob.
 
 **No drivers, no virtual cables** – PilotEars uses Windows WASAPI loopback.
 
@@ -113,10 +122,19 @@ Discord ducking: let Discord play something (e.g. the mic test), click **Find**,
 
 The **?** button in the app opens the detailed help.
 
+### For controllers
+
+PilotEars works with any program that lets you choose its output device – so on the controller side too, with **TrackAudio** (e.g. alongside EuroScope or VRC), the **Audio for VATSIM standalone client**, **VectorAudio**, and **vatSys** and **CRC** with their built-in voice:
+
+1. In the voice client, set the **headset/speaker output** to an unused output (keep your microphone as it is).
+2. In PilotEars pick that output as **Source**, your headset as **Output**, press **START**.
+
+**vACS** (controller-to-controller calls) can stay on your real headset or go through PilotEars as well. "Start automatically" reacts to all of these programs. If one is missing, add it under Fine-tuning → "+ Add program (.exe)".
+
 ### Requirements
 
 - Windows 10 / 11
-- vPilot or xPilot
+- vPilot, xPilot or swift – or, as a controller, TrackAudio, AFV, VectorAudio, vatSys, CRC
 - Two distinct playback devices (one for vPilot, one to listen on)
 
 ### Build from source
@@ -175,12 +193,15 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 
 - **`customPresets`** wird mit `setConfig` immer als ganze Liste ersetzt · is always replaced as a whole list: lesen, ändern, ganz zurückschicken · read, change, send back whole. `null` → `invalid_value`.
 - **`startWithWindows`** steht nicht in `settings.json`, sondern ist PilotEars' eigener Eintrag unter `HKCU\…\CurrentVersion\Run` · is PilotEars' own Run-key entry. Lehnt Windows ab · refused by Windows → `internal_error`, nichts geändert · nothing changed.
+- **`extraClientPrograms`**: weitere Programme für „Automatisch starten“, als exe-Namen ohne Pfad und ohne `.exe` (`["MyRadio"]`), höchstens 20 · more programs for auto-start, exe names without path and `.exe`, at most 20.
 - **`setBypass`** gilt bis `{"on":false}`, bis `stop` oder bis der Client die Verbindung trennt · lasts until switched off, `stop` or the client disconnects.
 
 **Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`
 
+`vpilotDetected` = irgendein VATSIM-Programm läuft (vPilot, xPilot, swift, TrackAudio, Audio for VATSIM, VectorAudio, vatSys, CRC, vACS); der Name bleibt aus Kompatibilitätsgründen · any VATSIM pilot or controller voice client is running; the name stays for compatibility.
+
 **Ereignisse · Events:**
-- `status`: bei jeder Änderung · on every change (Start/Stopp, Preset, Einstellung, Gerät weg, vPilot erkannt, Ducking an/aus).
+- `status`: bei jeder Änderung · on every change (Start/Stopp, Preset, Einstellung, Gerät weg, VATSIM-Programm erkannt, Ducking an/aus).
 - `meters` (nach · after `subscribeMeters`): `{"inPeak","inEnv","agcGainDb","limiterReductionDb","outPeak","discordLevel"}`. Pegel in dBFS (Untergrenze −120), Verstärkung und Limiter-Absenkung in dB (Absenkung ≤ 0), `discordLevel` = verbleibende Discord-Lautstärke 0..1. Spitzen seit dem letzten Ereignis, keine geht verloren.
 - `error`: `{"code","message"}` für Fehler ohne Anfrage · for errors nobody asked about (Gerät weg, Autostart fehlgeschlagen).
 

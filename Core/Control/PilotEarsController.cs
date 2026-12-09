@@ -62,7 +62,9 @@ public sealed class PilotEarsController : IDisposable
         _cfg = Settings.Load(_settingsPath);
         _cfg.CustomPresets ??= new();   // a hand-edited file may say null
         _cfg.CustomPresets.RemoveAll(p => p is null);
-        _vpilotProbe = vpilotProbe ?? DetectVPilot;
+        _cfg.ExtraClientPrograms ??= new();
+        _cfg.ExtraClientPrograms.RemoveAll(string.IsNullOrWhiteSpace);
+        _vpilotProbe = vpilotProbe ?? (() => DetectVPilot(_cfg.ExtraClientPrograms));
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
         _ducker = new DiscordDucker(() => _engine.CurrentInputEnvelope);
@@ -582,14 +584,14 @@ public sealed class PilotEarsController : IDisposable
         });
     }
 
-    private static bool DetectVPilot()
+    // any VATSIM pilot or controller voice client (the name stays for API compatibility)
+    private static bool DetectVPilot(IReadOnlyList<string> extra)
     {
         foreach (var p in System.Diagnostics.Process.GetProcesses())
         {
             try
             {
-                if (p.ProcessName.StartsWith("vPilot", StringComparison.OrdinalIgnoreCase) ||
-                    p.ProcessName.StartsWith("xPilot", StringComparison.OrdinalIgnoreCase)) return true;
+                if (VatsimClients.IsVatsimClient(p.ProcessName, extra)) return true;
             }
             catch { }
             finally { p.Dispose(); }

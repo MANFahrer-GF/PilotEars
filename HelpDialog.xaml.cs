@@ -32,7 +32,7 @@ public partial class HelpDialog : Window
     private static readonly (string? style, string text)[] EnglishContent = new[]
     {
         ((string?)"H1", "PilotEars"),
-        ((string?)"Muted", "v" + App.AppVersion() + " — Real-time audio polishing for VATSIM vPilot / xPilot"),
+        ((string?)"Muted", "v" + App.AppVersion() + " — Real-time audio polishing for VATSIM pilots and controllers"),
 
         ((string?)"H2", "What it does"),
         (null, "PilotEars sits between vPilot / xPilot and your headset. It listens to the radio audio in real time and:"),
@@ -49,6 +49,11 @@ public partial class HelpDialog : Window
         (null, "Your real headset or speakers. '♪ Test tone' plays a short chime there. Source and output must be two different devices."),
         ((string?)"H3", "3. Press START"),
         (null, "Audio flows: vPilot → unused output → PilotEars → your headset. The status at the top shows live / waiting for radio / device lost."),
+
+        ((string?)"H2", "For controllers (TrackAudio, AFV, VectorAudio, vatSys, CRC)"),
+        (null, "PilotEars works with any program that lets you choose its headset/speaker device. In your voice client (e.g. TrackAudio with EuroScope, or the audio settings of vatSys / CRC) set the headset output to the unused device, and pick that device as PilotEars' Source. Your microphone stays as it is."),
+        (null, "Tip: leave vACS (controller-to-controller calls) on your real headset if you only want to polish the frequency, or route it through PilotEars too."),
+        (null, "'Start automatically' also reacts to these programs. Missing one? Fine-tuning → '+ Add program (.exe)'."),
 
         ((string?)"H2", "Modes"),
         (null, "VATSIM (recommended): smooth and even. Target -18 dB, look-ahead 150 ms, buffer 170 ms."),
@@ -87,7 +92,7 @@ public partial class HelpDialog : Window
     private static readonly (string? style, string text)[] GermanContent = new[]
     {
         ((string?)"H1", "PilotEars"),
-        ((string?)"Muted", "v" + App.AppVersion() + " — Echtzeit-Audio-Polishing für VATSIM vPilot / xPilot"),
+        ((string?)"Muted", "v" + App.AppVersion() + " — Echtzeit-Audio-Polishing für VATSIM-Piloten und -Lotsen"),
 
         ((string?)"H2", "Was das Tool macht"),
         (null, "PilotEars sitzt zwischen vPilot / xPilot und deinem Headset. Es lauscht in Echtzeit auf den Funk und:"),
@@ -104,6 +109,11 @@ public partial class HelpDialog : Window
         (null, "Dein echtes Headset oder deine Lautsprecher. „♪ Testton“ spielt dort einen kurzen Gong. Quelle und Ausgabe müssen zwei verschiedene Geräte sein."),
         ((string?)"H3", "3. START drücken"),
         (null, "Der Ton fließt: vPilot → ungenutzter Ausgang → PilotEars → dein Headset. Oben zeigt der Status live / wartet auf Funk / Gerät weg."),
+
+        ((string?)"H2", "Für Lotsen (TrackAudio, AFV, VectorAudio, vatSys, CRC)"),
+        (null, "PilotEars funktioniert mit jedem Programm, bei dem du das Headset-/Lautsprecher-Gerät wählen kannst. Im Funkprogramm (z. B. TrackAudio zu EuroScope oder die Audio-Einstellungen von vatSys / CRC) als Headset-Ausgang das ungenutzte Gerät einstellen und dieses Gerät in PilotEars als Quelle wählen. Das Mikrofon bleibt, wie es ist."),
+        (null, "Tipp: vACS (Gespräche zwischen Lotsen) auf dem echten Headset lassen, wenn nur die Frequenz bearbeitet werden soll – oder ebenfalls über PilotEars leiten."),
+        (null, "„Automatisch starten“ reagiert auch auf diese Programme. Fehlt eins? Feintuning → „+ Programm hinzufügen (.exe)“."),
 
         ((string?)"H2", "Modi"),
         (null, "VATSIM (empfohlen): ruhig und gleichmäßig. Ziel -18 dB, Look-ahead 150 ms, Puffer 170 ms."),

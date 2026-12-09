@@ -349,6 +349,7 @@
                                 <TextBlock Style="{StaticResource SectionTitle}" Tag="startupTitle" Margin="0,2,0,8"/>
                                 <CheckBox x:Name="AutoStartWithWindowsBox" Tag="autoStart" Checked="AutoStartWithWindows_Changed" Unchecked="AutoStartWithWindows_Changed"/>
                                 <CheckBox x:Name="AutoEngageOnVPilotBox" Tag="autoEngage" Checked="AutoEngageOnVPilot_Changed" Unchecked="AutoEngageOnVPilot_Changed"/>
+                                <WrapPanel x:Name="ExtraProgramsPanel" Margin="24,0,0,6"/>
                                 <CheckBox x:Name="MinimizeToTrayBox" Tag="minTray" Checked="MinimizeToTray_Changed" Unchecked="MinimizeToTray_Changed"/>
                                 <CheckBox x:Name="StartMinimizedBox" Tag="startMin" Checked="StartMinimized_Changed" Unchecked="StartMinimized_Changed"/>
                                 <TextBlock Style="{StaticResource SectionTitle}" Tag="diagTitle" Margin="0,18,0,6"/>

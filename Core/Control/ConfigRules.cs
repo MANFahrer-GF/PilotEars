@@ -64,6 +64,18 @@ public static class ConfigRules
         Device("outputDeviceId", old.OutputDeviceId, next.OutputDeviceId, deviceExists);
         Device("discordSourceDeviceId", old.DiscordSourceDeviceId, next.DiscordSourceDeviceId, deviceExists);
 
+        if (next.ExtraClientPrograms is null) throw Invalid("extraClientPrograms", "must be a list");
+        if (old.ExtraClientPrograms is null || !next.ExtraClientPrograms.SequenceEqual(old.ExtraClientPrograms))
+        {
+            if (next.ExtraClientPrograms.Count > 20) throw Invalid("extraClientPrograms", "at most 20 programs");
+            foreach (var n in next.ExtraClientPrograms)
+                if (string.IsNullOrWhiteSpace(n) || n.Length > 64 || n != VatsimClients.NormalizeProgram(n)
+                    || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    throw Invalid("extraClientPrograms", "each entry is an exe name without path and without \".exe\" (1–64 characters)");
+            if (next.ExtraClientPrograms.Distinct(StringComparer.OrdinalIgnoreCase).Count() != next.ExtraClientPrograms.Count)
+                throw Invalid("extraClientPrograms", "names must be unique");
+        }
+
         // null would silently delete every preset: refuse it
         if (next.CustomPresets is null) throw Invalid("customPresets", "must be a list");
         old.CustomPresets ??= new();

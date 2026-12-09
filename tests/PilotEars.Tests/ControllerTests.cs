@@ -561,3 +561,63 @@ public class PipeServerTests : IDisposable
         finally { clients.ForEach(c => c.Dispose()); }
     }
 }
+
+public class VatsimClientsTests
+{
+    [Theory]
+    [InlineData("vPilot")] [InlineData("xPilot")] [InlineData("swiftguistd")] [InlineData("swiftcore")]
+    [InlineData("TrackAudio")] [InlineData("trackaudio")] [InlineData("AudioForVATSIM")]
+    [InlineData("VectorAudio")] [InlineData("vector_audio")] [InlineData("vatSys")]
+    [InlineData("CRC")] [InlineData("vacs")] [InlineData("vacs-client")]
+    public void Recognizes_pilot_and_controller_clients(string name) => Assert.True(VatsimClients.IsVatsimClient(name));
+
+    [Theory]
+    [InlineData("")] [InlineData("Discord")] [InlineData("EuroScope")] [InlineData("CrcService")]
+    [InlineData("vacuum")] [InlineData("explorer")] [InlineData("PilotEars")]
+    public void Ignores_other_programs(string name) => Assert.False(VatsimClients.IsVatsimClient(name));
+
+    [Theory]
+    [InlineData(@"C:\Tools\My Radio.exe", "My Radio")] [InlineData("MyRadio.EXE", "MyRadio")]
+    [InlineData(@"""D:\x\Radio.exe""", "Radio")] [InlineData("Radio", "Radio")] [InlineData("", "")]
+    public void Normalizes_an_exe_path_to_the_process_name(string input, string expected) =>
+        Assert.Equal(expected, VatsimClients.NormalizeProgram(input));
+
+    [Fact]
+    public void Programs_the_user_added_count_too()
+    {
+        var extra = new[] { "MyRadio" };
+        Assert.True(VatsimClients.IsVatsimClient("myradio", extra));
+        Assert.False(VatsimClients.IsVatsimClient("MyRadioHelper", extra));   // exact, not prefix
+    }
+}
+
+public class ExtraClientProgramsTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pilotears-extra-" + Guid.NewGuid().ToString("N"));
+    public ExtraClientProgramsTests() => Directory.CreateDirectory(_dir);
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    private PilotEarsController Create()
+    {
+        var path = Path.Combine(_dir, "settings.json");
+        new Settings { DuckEnabled = false }.Save(path);
+        return new PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
+    }
+
+    private static string Code(Action a) => Assert.Throws<ControllerException>(a).Code;
+
+    [Fact]
+    public void Can_be_set_over_the_pipe_form_and_is_checked()
+    {
+        using var ctl = Create();
+        ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = new JsonArray("MyRadio", "Other Tool") });
+        Assert.Equal(new[] { "MyRadio", "Other Tool" }, ctl.Config.ExtraClientPrograms);
+
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = null })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = new JsonArray("MyRadio.exe") })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = new JsonArray(@"C:\x\a") })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = new JsonArray("A", "a") })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["extraClientPrograms"] = new JsonArray("") })));
+        Assert.Equal(new[] { "MyRadio", "Other Tool" }, ctl.Config.ExtraClientPrograms);
+    }
+}

@@ -617,6 +617,7 @@ public partial class MainWindow : Window
         finally { _applyingUi = false; }
         UpdateLabels();
         RebuildPresetButtons();
+        RebuildExtraPrograms();
     }
 
     private void UpdateLabels()
@@ -858,6 +859,44 @@ public partial class MainWindow : Window
         add.Click += SavePreset_Click;
         CustomPresetsPanel.Children.Add(add);
         UpdatePresetHighlight();
+    }
+
+    // Programs the user added for "start automatically" (chips: click removes).
+    private void RebuildExtraPrograms()
+    {
+        ExtraProgramsPanel.Children.Clear();
+        foreach (var name in Cfg.ExtraClientPrograms)
+        {
+            var chip = new Button { Style = (Style)FindResource("Chip"), Content = name + ".exe  ×", ToolTip = Loc.T("removeProgram"), FontSize = 11 };
+            var n = name;
+            chip.Click += (_, _) =>
+            {
+                if (Set(s => s.ExtraClientPrograms.RemoveAll(x => string.Equals(x, n, StringComparison.OrdinalIgnoreCase)), saveNow: true))
+                    RebuildExtraPrograms();
+            };
+            ExtraProgramsPanel.Children.Add(chip);
+        }
+        var add = new Button
+        {
+            Style = (Style)FindResource("Chip"), Content = Loc.T("addProgram"), ToolTip = Loc.T("addProgram.tip"), FontSize = 11,
+            Foreground = BlueBrush, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent,
+        };
+        add.Click += AddProgram_Click;
+        ExtraProgramsPanel.Children.Add(add);
+    }
+
+    private void AddProgram_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = Loc.T("pickExeTitle"),
+            Filter = "Programme / Programs (*.exe)|*.exe",
+            CheckFileExists = true,
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        var name = VatsimClients.NormalizeProgram(dlg.FileName);
+        if (string.IsNullOrEmpty(name) || VatsimClients.IsVatsimClient(name, Cfg.ExtraClientPrograms)) return;   // already known
+        if (Set(s => s.ExtraClientPrograms.Add(name), saveNow: true)) RebuildExtraPrograms();
     }
 
     private void SavePreset_Click(object sender, RoutedEventArgs e)

@@ -28,8 +28,11 @@ public sealed class Settings
 
     public List<PresetData> CustomPresets { get; set; } = new();
 
-    // Auto-engage the audio engine when vPilot.exe or xPilot.exe is detected.
+    // Auto-engage the audio engine when a VATSIM pilot or controller voice client runs.
     public bool AutoEngageOnVPilot { get; set; } = false;
+
+    // More programs that count as a VATSIM client for auto-engage (exe names without ".exe").
+    public List<string> ExtraClientPrograms { get; set; } = new();
 
     // Minimize to system tray instead of taskbar.
     public bool MinimizeToTray { get; set; } = false;
