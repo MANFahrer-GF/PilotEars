@@ -48,6 +48,19 @@ public sealed record ControllerStatus(
 }
 
 /// <summary>
+/// What the window shows besides the status (getStatus "details"): Discord detection,
+/// whether vPilot's audio reaches the source device (also while switched off) and the
+/// audio chain. <see cref="Engine"/> is null while the audio is off.
+/// </summary>
+public sealed record ControllerDetails(DiscordInfo Discord, bool SourceSignal, double SourcePeakDb, EngineDiagnostics? Engine);
+
+/// <summary>Discord as the ducker last saw it; <see cref="SeenApps"/> lists the apps playing sound.</summary>
+public sealed record DiscordInfo(bool Found, string DeviceNames, int Sessions, bool Ducking, string SeenApps);
+
+/// <summary>Formats and the capture bridge of the running chain.</summary>
+public sealed record EngineDiagnostics(string InputFormat, string OutputFormat, double BufferedMs, double TargetMs, double DriftPpm, long Underruns);
+
+/// <summary>
 /// Levels in dBFS (floor −120, never infinite), gain/reduction in dB
 /// (reduction ≤ 0), Discord level as the remaining volume factor 0..1.
 /// </summary>

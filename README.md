@@ -14,6 +14,10 @@ PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …)
 
 **Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
+### Was ist neu in 2.0.3
+
+- **Mehr für AeroACARS:** `getStatus` liefert zusätzlich `details`: ob Discord gefunden ist, ob Funk an der Quelle ankommt (auch ausgeschaltet) und die Diagnose der Tonkette. Damit zeigt der Reiter „Pilot Ears“ in AeroACARS dasselbe wie dieses Fenster.
+
 ### Was ist neu in 2.0.2
 
 - **VATSIM-Modus mit kurzer Verzögerung:** etwa 70 ms statt etwa 320 ms (Look-ahead 10 ms, Puffer 60 ms), damit du beim Live-Funk niemandem auf die Frequenz trittst. Wer den alten VATSIM-Modus unverändert nutzte, bekommt die neuen Werte einmalig.
@@ -96,6 +100,10 @@ PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and 
 **No drivers, no virtual cables** – PilotEars uses Windows WASAPI loopback.
 
 ![PilotEars 2.0](docs/screenshot-en.png)
+
+### What's new in 2.0.3
+
+- **More for AeroACARS:** `getStatus` now also returns `details`: whether Discord was found, whether radio audio reaches the source (even while switched off) and the audio chain diagnostics. The "Pilot Ears" tab in AeroACARS now shows the same as this window.
 
 ### What's new in 2.0.2
 
@@ -186,7 +194,7 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 | cmd | args | result |
 |---|---|---|
 | `hello` | `{"client","clientVersion"}` (optional) | `{"api":1,"appVersion"}` |
-| `getStatus` | – | Status (unten · below) |
+| `getStatus` | – | Status (unten · below) + `details` (ab · since 2.0.3) |
 | `getDevices` | – | `{"render":[{"id","name","isDefault"}]}` |
 | `start` / `stop` | – | Status |
 | `getConfig` | – | alle Einstellungen · all settings (camelCase, wie · like `settings.json`) + `startWithWindows` |
@@ -207,6 +215,8 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 - **`setBypass`** gilt bis `{"on":false}`, bis `stop` oder bis der Client die Verbindung trennt · lasts until switched off, `stop` or the client disconnects.
 
 **Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`
+
+**`details`** (nur in der Antwort auf `getStatus`, nie im `status`-Ereignis · only in the `getStatus` reply, never in `status` events): `{"discord":{"found","deviceNames","sessions","ducking","seenApps"},"sourceSignal","sourcePeakDb","engine":null|{"inputFormat","outputFormat","bufferedMs","targetMs","driftPpm","underruns"}}`. `sourceSignal` = Quellpegel über −55 dB in den letzten 2 s, gemessen am Endpunkt, also auch ausgeschaltet; `sourcePeakDb` = lautester Wert seit der letzten Abfrage. Der Endpunkt wird nur gelesen, solange alle paar Sekunden gefragt wird (etwa einmal je Sekunde) · source peak above −55 dB in the last 2 s, read from the endpoint, so also while off; `sourcePeakDb` = loudest since the last request. The endpoint is only read while someone asks every few seconds (about once a second). `engine` nur bei laufender Tonkette · only while running.
 
 `vpilotDetected` = irgendein VATSIM-Programm läuft (vPilot, xPilot, swift, TrackAudio, Audio for VATSIM, VectorAudio, vatSys, CRC, vACS); der Name bleibt aus Kompatibilitätsgründen · any VATSIM pilot or controller voice client is running; the name stays for compatibility.
 

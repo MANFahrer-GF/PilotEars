@@ -113,7 +113,12 @@ public sealed class PipeServer : IDisposable
             case "hello":
                 return new JsonObject { ["api"] = PilotEarsController.ApiVersion, ["appVersion"] = _appVersion };
             case "getStatus":
-                return StatusJson(_ctl.Status);
+            {
+                // details only on request (they change all the time), never in status events
+                var o = StatusJson(_ctl.Status);
+                o["details"] = DetailsJson(_ctl.GetDetails());
+                return o;
+            }
             case "getDevices":
                 return new JsonObject
                 {
@@ -222,6 +227,22 @@ public sealed class PipeServer : IDisposable
         ["latencyMs"] = s.LatencyMs,
         ["reconnectAttempts"] = s.ReconnectAttempts,
         ["lastError"] = s.LastError is { } e ? new JsonObject { ["code"] = e.Code, ["message"] = e.Message } : null,
+    };
+
+    public static JsonObject DetailsJson(ControllerDetails d) => new()
+    {
+        ["discord"] = new JsonObject
+        {
+            ["found"] = d.Discord.Found, ["deviceNames"] = d.Discord.DeviceNames, ["sessions"] = d.Discord.Sessions,
+            ["ducking"] = d.Discord.Ducking, ["seenApps"] = d.Discord.SeenApps,
+        },
+        ["sourceSignal"] = d.SourceSignal,
+        ["sourcePeakDb"] = R(d.SourcePeakDb, 1),
+        ["engine"] = d.Engine is { } e ? new JsonObject
+        {
+            ["inputFormat"] = e.InputFormat, ["outputFormat"] = e.OutputFormat, ["bufferedMs"] = R(e.BufferedMs, 1),
+            ["targetMs"] = R(e.TargetMs, 1), ["driftPpm"] = R(e.DriftPpm, 1), ["underruns"] = e.Underruns,
+        } : null,
     };
 
     public static JsonObject MetersJson(in MeterSnapshot m) => new()

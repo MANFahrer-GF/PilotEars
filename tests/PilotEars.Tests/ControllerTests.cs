@@ -57,6 +57,35 @@ public class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void Details_while_off_have_no_chain_and_no_signal()
+    {
+        using var ctl = Create();
+        var d = ctl.GetDetails();
+        Assert.Null(d.Engine);
+        Assert.False(d.SourceSignal);
+        Assert.Equal(MeterSnapshot.FloorDb, d.SourcePeakDb);
+        Assert.False(d.Discord.Found);
+        Assert.False(d.Discord.Ducking);
+    }
+
+    [Fact]
+    public void Source_signal_holds_two_seconds_and_the_peak_resets_per_request()
+    {
+        using var ctl = Create();
+        long now = Environment.TickCount64;
+        ctl.RecordSourcePeakForTest(0.5f, now);           // ≈ -6 dB: vPilot plays
+        var d = ctl.GetDetails();
+        Assert.True(d.SourceSignal);
+        Assert.Equal(-6.0, d.SourcePeakDb, 1);
+        Assert.Equal(MeterSnapshot.FloorDb, ctl.GetDetails().SourcePeakDb);   // taken by the first request
+        ctl.RecordSourcePeakForTest(0.0005f, now);        // ≈ -66 dB: noise, not a signal
+        Assert.Equal(-66.0, ctl.GetDetails().SourcePeakDb, 1);
+        Assert.True(PilotEarsController.SourceSignalActive(now + 1999, now));
+        Assert.False(PilotEarsController.SourceSignalActive(now + 2000, now));
+        Assert.False(PilotEarsController.SourceSignalActive(now, 0));   // never heard anything
+    }
+
+    [Fact]
     public void Same_or_unknown_devices_give_fixed_error_codes()
     {
         using (var ctl = Create(new Settings { DuckEnabled = false, InputDeviceId = "x", OutputDeviceId = "X" }))
@@ -507,6 +536,24 @@ public class PipeServerTests : IDisposable
         Assert.True(r["ok"]!.GetValue<bool>());
         Assert.Equal(1, r["result"]!["api"]!.GetValue<int>());
         Assert.Equal("test", r["result"]!["appVersion"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task GetStatus_carries_details_but_status_events_do_not()
+    {
+        using var c = new TestClient(_pipeName);
+        var r = (await c.Call("getStatus"))["result"]!.AsObject();
+        var d = r["details"]!.AsObject();
+        Assert.False(d["discord"]!["found"]!.GetValue<bool>());
+        Assert.Equal(0, d["discord"]!["sessions"]!.GetValue<int>());
+        Assert.False(d["sourceSignal"]!.GetValue<bool>());
+        Assert.Equal(-120, d["sourcePeakDb"]!.GetValue<double>());
+        Assert.True(d.ContainsKey("engine"));
+        Assert.Null(d["engine"]);   // audio off
+
+        await c.Call("applyPreset", new JsonObject { ["name"] = "Aggressive" });
+        var ev = await c.WaitForEvent("status", e => e["preset"]?.GetValue<string>() == "Aggressive");
+        Assert.False(ev["data"]!.AsObject().ContainsKey("details"));
     }
 
     [Fact]

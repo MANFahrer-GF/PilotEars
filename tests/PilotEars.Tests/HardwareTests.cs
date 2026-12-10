@@ -317,6 +317,50 @@ public class HardwareTests
         }
     }
 
+    // 2.0.3: details as AeroACARS shows them — the source signal is seen while the audio
+    // is still off (endpoint meter), the chain diagnostics only while it runs.
+    [HardwareFact]
+    public void Details_see_the_source_before_start_and_the_chain_while_running()
+    {
+        var source = FindRender(SourceName);
+        var output = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        var dir = Path.Combine(Path.GetTempPath(), "pilotears-hwdet-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        new Settings { DuckEnabled = false, InputDeviceId = source.ID, OutputDeviceId = output.ID, LatencyMs = 60 }.Save(path);
+        using var ctl = new Control.PilotEarsController(path, vpilotProbe: () => false, autoStart: new FakeAutoStart());
+        try
+        {
+            Assert.False(ctl.GetDetails().SourceSignal);   // silent source, first request starts the meter
+            using (PlayTone(source, 1000, -30f, out _))
+            {
+                var sw = Stopwatch.StartNew();
+                Control.ControllerDetails d;
+                do { Thread.Sleep(200); d = ctl.GetDetails(); } while (!d.SourceSignal && sw.Elapsed < TimeSpan.FromSeconds(3));
+                _log.WriteLine($"off: signal {d.SourceSignal} after {sw.ElapsedMilliseconds} ms, peak {d.SourcePeakDb} dB");
+                Assert.False(ctl.IsRunning);
+                Assert.True(d.SourceSignal);
+                Assert.Null(d.Engine);
+
+                ctl.Start();
+                Thread.Sleep(1500);
+                d = ctl.GetDetails();
+                _log.WriteLine($"on: {d.Engine}");
+                Assert.NotNull(d.Engine);
+                Assert.Contains("Hz", d.Engine!.InputFormat);
+                Assert.True(d.Engine.TargetMs > 0);
+                ctl.Stop();
+            }
+            Thread.Sleep(2600);   // the 2 s hold has run out
+            Assert.False(ctl.GetDetails().SourceSignal);
+        }
+        finally
+        {
+            ctl.Dispose();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     // 2.0.2: a buffer change while running restarts the chain in a radio pause (silent
     // source = pause), exactly once; a stop/start in between makes it unnecessary.
     [HardwareFact]

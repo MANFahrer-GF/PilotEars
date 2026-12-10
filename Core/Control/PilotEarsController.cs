@@ -50,6 +50,18 @@ public sealed class PilotEarsController : IDisposable
     private bool _duckerForTest;   // ducker loop started only for testDucking (engine off)
     private readonly IAutoStart _autoStart;
     private readonly SemaphoreSlim _toneLock = new(1, 1);
+    private long _detailsWantedUntil;   // TickCount64; the source meter is read only while someone asks for details
+    private long _lastSourceSignal;     // TickCount64 of the last source peak above SourceSignalDb; 0 = none yet
+    private int _sourcePeakBits;        // loudest source peak since the last GetDetails (float bits)
+    private MMDevice? _sourceMeter;     // meter tick only (guarded by _meterBusy)
+    private string? _sourceMeterId;
+    private long _sourceRetryAt;
+    /// <summary>A source peak above this counts as "vPilot's audio arrives" (as in the window).</summary>
+    internal const float SourceSignalDb = -55f;
+    internal const int SourceSignalHoldMs = 2000;
+    /// <summary>After a details request the source meter is read for this long.</summary>
+    internal const int DetailsWatchMs = 5000;
+    private const int SourceRetryMs = 2000;
 
     /// <summary>Raised whenever <see cref="Status"/> changes.</summary>
     public event Action<ControllerStatus>? StatusChanged;
@@ -548,6 +560,7 @@ public sealed class PilotEarsController : IDisposable
                 _ducking = ducking;
                 _worker.Post(Publish);
             }
+            SampleSource();
             if (!_engine.IsRunning) return;
             CheckLatencyRestart(Environment.TickCount64, !_engine.IsReceiving || _engine.CurrentInputEnvelope < QuietEnvelope);
             // max-hold since the last tick → no peak is ever missed
@@ -564,6 +577,86 @@ public sealed class PilotEarsController : IDisposable
         }
         catch { }
         finally { Volatile.Write(ref _meterBusy, 0); }
+    }
+
+    // ═══════════════════════════ details (getStatus) ═══════════════════════════
+
+    /// <summary>
+    /// Discord, source signal and audio chain, as the window shows them. The source meter
+    /// is read from the first request on and for <see cref="DetailsWatchMs"/> after the
+    /// last one, so a client asks again about once a second.
+    /// </summary>
+    public ControllerDetails GetDetails()
+    {
+        long now = Environment.TickCount64;
+        Volatile.Write(ref _detailsWantedUntil, now + DetailsWatchMs);
+        float peak = BitConverter.Int32BitsToSingle(Interlocked.Exchange(ref _sourcePeakBits, 0));
+        var d = _ducker;
+        var names = d.LastDiscordDeviceNames;
+        bool found = !string.IsNullOrEmpty(names) && (d.LastDiscordSessionCount > 0 || !d.IsRunning);
+        bool running = _engine.IsRunning;
+        var discord = new DiscordInfo(found, names, d.LastDiscordSessionCount, running && d.IsCurrentlyDucking, d.LastSeenProcessNames);
+        EngineDiagnostics? chain = null;
+        var b = _engine.Bridge;
+        if (running && b is not null)
+            chain = new EngineDiagnostics(_engine.InputFormatDescription ?? "", _engine.OutputFormatDescription ?? "",
+                Math.Round(b.AverageBufferedMs, 1), Math.Round(b.TargetMs, 1), Math.Round(b.DriftCorrectionPpm, 1), b.Underruns);
+        return new ControllerDetails(discord, SourceSignalActive(now, Volatile.Read(ref _lastSourceSignal)),
+            Math.Round(MeterSnapshot.ToDb(peak), 1), chain);
+    }
+
+    internal static bool SourceSignalActive(long now, long lastSignal) => lastSignal != 0 && now - lastSignal < SourceSignalHoldMs;
+
+    /// <summary>Test hook: records a source peak as the meter tick would.</summary>
+    internal void RecordSourcePeakForTest(float linear, long now) => RecordSourcePeak(linear, now);
+
+    private void RecordSourcePeak(float linear, long now)
+    {
+        if (linear > BitConverter.Int32BitsToSingle(Volatile.Read(ref _sourcePeakBits)))
+            Volatile.Write(ref _sourcePeakBits, BitConverter.SingleToInt32Bits(linear));
+        if (MeterSnapshot.ToDb(linear) > SourceSignalDb) Volatile.Write(ref _lastSourceSignal, now);
+    }
+
+    // "Is vPilot's audio arriving at the source device?" — straight from the endpoint's
+    // peak meter, so it works before the audio is switched on (like the window).
+    private void SampleSource()
+    {
+        long now = Environment.TickCount64;
+        if (now > Volatile.Read(ref _detailsWantedUntil) || _disposed)
+        {
+            DropSourceMeter();
+            _sourceMeterId = null;
+            return;
+        }
+        var id = _cfg.InputDeviceId;
+        if (!SameId(id, _sourceMeterId))
+        {
+            DropSourceMeter();
+            _sourceMeterId = id;
+            _sourceRetryAt = 0;
+        }
+        if (_sourceMeter is null)
+        {
+            // a device that is off (Bluetooth asleep) is looked for again every 2 s
+            if (string.IsNullOrEmpty(id) || now < _sourceRetryAt) return;
+            _sourceMeter = ResolveDevice(id);
+            if (_sourceMeter is null) { _sourceRetryAt = now + SourceRetryMs; return; }
+        }
+        float peak;
+        try { peak = _sourceMeter.AudioMeterInformation.MasterPeakValue; }
+        catch
+        {
+            DropSourceMeter();   // device gone: look for it again later
+            _sourceRetryAt = now + SourceRetryMs;
+            return;
+        }
+        RecordSourcePeak(peak, now);
+    }
+
+    private void DropSourceMeter()
+    {
+        try { _sourceMeter?.Dispose(); } catch { }
+        _sourceMeter = null;
     }
 
     // ═══════════════════════════ vPilot / reconnect ═══════════════════════════
@@ -708,5 +801,7 @@ public sealed class PilotEarsController : IDisposable
         }
         catch (ObjectDisposedException) { }
         _worker.Dispose();
+        SpinWait.SpinUntil(() => Volatile.Read(ref _meterBusy) == 0, 500);   // a tick still running owns the source meter
+        DropSourceMeter();
     }
 }
