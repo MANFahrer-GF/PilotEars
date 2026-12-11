@@ -29,7 +29,18 @@ public sealed class HardwareCollection { }
 public class HardwareTests
 {
     private readonly ITestOutputHelper _log;
-    public HardwareTests(ITestOutputHelper log) => _log = log;
+    public HardwareTests(ITestOutputHelper log)
+    {
+        _log = log;
+        // A running Pilot Ears picks up the test tone from the source device too
+        // and plays it onto the same output: on the Sim-PC (11.12.2026) the
+        // G733 measured -13.4 instead of -21 dB (-18 dB from the app at pan
+        // left + -21 dB from the test), and the source-signal test saw "busy".
+        // Measure only on quiet devices.
+        var other = Process.GetProcessesByName("PilotEars");
+        try { Assert.True(other.Length == 0, $"Pilot Ears is running (pid {string.Join(", ", other.Select(p => p.Id))}): close it before the hardware tests, it plays the test tone too."); }
+        finally { foreach (var p in other) p.Dispose(); }
+    }
 
     // Device names can be overridden per machine.
     private static string Env(string name, string fallback) => Environment.GetEnvironmentVariable(name) ?? fallback;
