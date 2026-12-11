@@ -14,6 +14,10 @@ PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …)
 
 **Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
+### Was ist neu in 2.0.5
+
+- **Discord wird auf jedem Gerät leiser.** Spielt Discord auf einem anderen Gerät als dem, das „Finden“ gespeichert hat (z. B. ein Headset oder eine Freisprecheinrichtung), wurde es bisher nicht leiser, weder bei Funk noch beim Senden. Das gewählte Gerät bestimmt jetzt nur noch die Anzeige; „Gefunden auf“ nennt alle Geräte, auf denen Discord läuft.
+
 ### Was ist neu in 2.0.4
 
 - **Ducking nur noch für Discord:** Spielte Discord auf einem anderen Gerät als der Funk, machte Pilot Ears bisher das ganze Gerät leiser (bei starkem Ducking sogar stumm), also auch MSFS und alles andere, was dort lief. Jetzt wird nur noch Discord selbst leiser.
@@ -106,6 +110,10 @@ PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and 
 **No drivers, no virtual cables** – PilotEars uses Windows WASAPI loopback.
 
 ![PilotEars 2.0](docs/screenshot-en.png)
+
+### What's new in 2.0.5
+
+- **Discord is ducked on every device.** If Discord played on a different device than the one "Find" had saved (e.g. a headset or speakerphone), it was not lowered, neither for radio nor while transmitting. The chosen device now only sets what is displayed; "Found on" names every device Discord plays on.
 
 ### What's new in 2.0.4
 

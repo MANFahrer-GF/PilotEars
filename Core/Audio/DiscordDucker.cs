@@ -52,10 +52,12 @@ public sealed class DiscordDucker : IDisposable
     public string? LastDiscordDeviceId { get; set; }
 
     /// <summary>
-    /// The device the USER picked for Discord, or null for automatic. Only this
-    /// restricts which sessions are ducked. LastDiscordDeviceId is just what the
-    /// last scan detected (it used to double as the lock, so after the first scan
-    /// Discord sessions on other devices were dropped while still ducked).
+    /// The device the USER picked for Discord, or null for automatic. It only
+    /// picks the device shown and metered as "Discord's"; ducking always covers
+    /// Discord's sessions on every device. Since 2.0.4 only Discord's own sessions
+    /// are lowered, so a device restriction only missed Discord: Thomas' Discord
+    /// voice moved to his Jabra speakerphone while "Find" had pinned the Realtek
+    /// speakers, and nothing got quieter (11.12.2026).
     /// </summary>
     public string? PinnedDeviceId { get; set; }
     public int LastDiscordSessionCount { get; private set; }
@@ -288,7 +290,9 @@ public sealed class DiscordDucker : IDisposable
 
         var seen = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var fresh = new List<CachedSession>();
-        string? bestDevId = null, bestDevName = null;
+        string? bestDevId = null, bestDevName = null;     // loudest Discord device
+        string? pinDevId = null, pinDevName = null;       // the picked device, if Discord plays there
+        var devicePeaks = new Dictionary<string, float>(StringComparer.Ordinal);   // name → loudest Discord session
         float bestPeak = 0f;
 
         var lockedId = PinnedDeviceId;
@@ -299,8 +303,7 @@ public sealed class DiscordDucker : IDisposable
             try
             {
                 string devId = device.ID;
-                if (isLocked && !string.Equals(devId, lockedId, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                bool pickedDevice = isLocked && string.Equals(devId, lockedId, StringComparison.OrdinalIgnoreCase);
 
                 var sessions = device.AudioSessionManager.Sessions;
                 if (sessions is null) continue;
@@ -319,12 +322,16 @@ public sealed class DiscordDucker : IDisposable
 
                         float peak = 0f;
                         try { peak = s.AudioMeterInformation.MasterPeakValue; } catch { }
+                        string devName = "";
+                        try { devName = device.FriendlyName; } catch { }
                         if (peak > bestPeak || bestDevId is null)
                         {
                             bestPeak = peak;
                             bestDevId = devId;
-                            try { bestDevName = device.FriendlyName; } catch { }
+                            bestDevName = devName;
                         }
+                        if (pickedDevice) { pinDevId = devId; pinDevName = devName; }
+                        devicePeaks[devName] = Math.Max(peak, devicePeaks.GetValueOrDefault(devName));
                         fresh.Add(new CachedSession { Pid = pid, Key = SessionKey(s, pid), Name = name, Control = s, DeviceId = devId });
                         keep = true;
                     }
@@ -336,7 +343,7 @@ public sealed class DiscordDucker : IDisposable
             finally { try { device.Dispose(); } catch { } }
         }
 
-        // A session that leaves the list (other device pinned, app closed) gets
+        // A session that leaves the list (app closed, device gone) gets
         // its original volume back first — it must never stay ducked.
         var freshKeys = new HashSet<string>(fresh.Select(f => f.Key));
         foreach (var old in _cache)
@@ -350,11 +357,20 @@ public sealed class DiscordDucker : IDisposable
         LastDiscordSessionCount = fresh.Count;
         LastSeenProcessNames = string.Join(", ", seen);
         LastDiscordPeak = bestPeak;
+        // The shown/metered device: the picked one while Discord plays there,
+        // otherwise the loudest. ID, meter and the first name always agree.
+        if (pinDevId is not null) { bestDevId = pinDevId; bestDevName = pinDevName; }
+        if (bestDevId is not null) LastDiscordDeviceId = bestDevId;
+        // Every device Discord plays on (all of them get ducked), the shown one
+        // first, then by level: while nobody talks all levels are 0 and "Find"
+        // picked the first device, so naming only that one looked like the wrong
+        // device was found (Thomas 11.12.2026).
         if (fresh.Count > 0)
-        {
-            LastDiscordDeviceId = bestDevId;
-            LastDiscordDeviceNames = bestDevName ?? "";
-        }
+            LastDiscordDeviceNames = string.Join(", ", devicePeaks
+                .Where(kv => kv.Key.Length > 0)
+                .OrderByDescending(kv => kv.Key == bestDevName)
+                .ThenByDescending(kv => kv.Value)
+                .Select(kv => kv.Key));
     }
 
     // ── per tick (20 ms) ────────────────────────────────────────────────

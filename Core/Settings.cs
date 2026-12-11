@@ -31,8 +31,9 @@ public sealed class Settings
 
     public string Language { get; set; } = "EN";
 
-    // Device where Discord plays — used to identify which session/device to
-    // duck when radio audio is active. Never mixed into PilotEars's output.
+    // Device where Discord plays — shown and metered first when Discord has a
+    // session there. Discord is ducked on every device (2.0.5). Never mixed
+    // into PilotEars's output.
     public string? DiscordSourceDeviceId { get; set; }
 
     public List<PresetData> CustomPresets { get; set; } = new();

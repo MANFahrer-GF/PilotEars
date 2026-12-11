@@ -480,13 +480,13 @@ public sealed class PilotEarsController : IDisposable
         _ducker.TriggerThreshold = c.DuckThreshold;
         _ducker.AttackMs = Math.Max(1, c.DuckAttackMs);
         _ducker.ReleaseMs = Math.Max(1, c.DuckReleaseMs);
-        // A device the user picked restricts ducking to it; automatic = every device.
+        // A picked device is only shown first; Discord is ducked on every device (2.0.5).
         _ducker.PinnedDeviceId = c.DiscordSourceDeviceId;
     }
 
     // ═══════════════════════════ Discord ═══════════════════════════
 
-    /// <summary>Finds the device Discord plays on and pins ducking to it.</summary>
+    /// <summary>Finds the device Discord plays on and picks it as the shown device (ducking covers every device).</summary>
     /// <exception cref="ControllerException">discord_not_found</exception>
     public async Task<DiscordDetection> AutoDetectDiscordAsync(object? source = null)
     {
