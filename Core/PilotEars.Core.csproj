@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+    <PackageReference Include="Vortice.DirectInput" Version="3.8.3" />
   </ItemGroup>
 
   <ItemGroup>

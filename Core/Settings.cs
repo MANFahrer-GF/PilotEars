@@ -20,6 +20,15 @@ public sealed class Settings
     public int DuckAttackMs { get; set; } = 30;
     public int DuckReleaseMs { get; set; } = 400;
 
+    // 2.0.4: also duck Discord while the radio push-to-talk key is held. Off by
+    // default; 1.0 = Discord silent. Same attack/release as the radio ducking.
+    public bool PttDuckEnabled { get; set; } = false;
+    public float PttDuckAmount { get; set; } = 1f;
+    // "key:<vk>", "mouse:<vk>" or "joy:<guid>:<button>" (see PttBinding); null = none.
+    public string? PttBinding { get; set; }
+    // Joystick name at the time it was assigned, shown while it is unplugged.
+    public string? PttDeviceName { get; set; }
+
     public string Language { get; set; } = "EN";
 
     // Device where Discord plays — used to identify which session/device to

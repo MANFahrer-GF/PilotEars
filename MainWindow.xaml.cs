@@ -428,11 +428,12 @@ public partial class MainWindow : Window
     private void UpdateDiscordLive()
     {
         var ducker = _ctl.Ducker;
-        float reduction = ducker.CurrentDuckAmount * ducker.DuckAmount;
+        float reduction = ducker.CurrentReduction;
         double remaining = 100.0 * (1 - reduction);
         DuckLiveMeter.Value = remaining;
         if (_tick % 3 == 0) DuckLiveLabel.Text = $"{remaining:0}%";
 
+        if (_tick % 3 == 0) UpdatePttLive();
         if (_tick % 10 != 0) return;
         var dev = ducker.LastDiscordDeviceNames;
         bool found = !string.IsNullOrEmpty(dev) && ducker.LastDiscordSessionCount > 0
@@ -612,6 +613,9 @@ public partial class MainWindow : Window
             MinimizeToTrayBox.IsChecked = c.MinimizeToTray;
             StartMinimizedBox.IsChecked = c.StartMinimized;
             DuckControls.Opacity = c.DuckEnabled ? 1 : 0.45;
+            PttDuckBox.IsChecked = c.PttDuckEnabled;
+            PttAmountSlider.Value = c.PttDuckAmount;
+            PttControls.Opacity = c.PttDuckEnabled ? 1 : 0.45;
             if (_loaded && c.CompactMode != (CompactView.Visibility == Visibility.Visible)) SetCompact(c.CompactMode);
         }
         finally { _applyingUi = false; }
@@ -629,6 +633,7 @@ public partial class MainWindow : Window
         PanLabel.Text = Math.Abs(p) < 0.05 ? Loc.T("center")
                       : p < 0 ? $"{Loc.T("left")} {(int)(-p * 100)}" : $"{Loc.T("right")} {(int)(p * 100)}";
         DuckAmountLabel.Text = $"−{DuckAmountSlider.Value * 100:0}%";
+        PttAmountLabel.Text = PttAmountSlider.Value >= 0.995 ? Loc.T("pttOff") : $"−{PttAmountSlider.Value * 100:0}%";
         CeilingLabel.Text = $"{CeilingSlider.Value:0.#}";
         ReleaseLabel.Text = $"{ReleaseSlider.Value:0}";
         LookaheadLabel.Text = $"{LookaheadSlider.Value:0}";
@@ -747,6 +752,59 @@ public partial class MainWindow : Window
         UpdateLabels();
         float v = (float)DuckAmountSlider.Value;
         Set(s => s.DuckAmount = v);
+    }
+
+    // ── push-to-talk ducking (2.0.4) ──
+
+    private void PttDuck_Changed(object sender, RoutedEventArgs e)
+    {
+        bool on = PttDuckBox.IsChecked == true;
+        PttControls.Opacity = on ? 1 : 0.45;
+        Set(s => s.PttDuckEnabled = on, saveNow: true);
+    }
+
+    private void PttAmountSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateLabels();
+        float v = (float)PttAmountSlider.Value;
+        Set(s => s.PttDuckAmount = v);
+    }
+
+    private void PttAssign_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ctl.PttCapturing) _ctl.CancelPttCapture();
+        else _ctl.StartPttCapture(this);
+        UpdatePttLive();
+    }
+
+    private void PttClear_Click(object sender, RoutedEventArgs e)
+    {
+        _ctl.CancelPttCapture();
+        Set(s => { s.PttBinding = null; s.PttDeviceName = null; }, saveNow: true);
+        UpdatePttLive();
+    }
+
+    private void UpdatePttLive()
+    {
+        if (!_uiBuilt) return;
+        var i = _ctl.GetPttInfo();
+        PttKeyText.Text = PttText(i);
+        PttDot.Fill = i.Binding is null ? GreyBrush : i.Pressed ? AmberBrush : GreenBrush;
+        PttAssignButton.Content = Loc.T(i.Capturing ? "pttCancel" : "pttAssign");
+        PttClearButton.IsEnabled = i.Binding is not null && !i.Capturing;
+    }
+
+    internal static string PttText(Control.PttInfo i)
+    {
+        if (i.Capturing) return Loc.T("pttWaiting");
+        if (i.Binding is null) return Loc.T("pttNone");
+        var name = i.Kind switch
+        {
+            "key" => i.KeyName ?? $"VK {i.Code}",
+            "mouse" => Loc.F("pttMouse", i.Code switch { 4 => 3, 5 => 4, _ => 5 }),
+            _ => Loc.F("pttJoy", string.IsNullOrWhiteSpace(i.Device) ? "Joystick" : i.Device!, i.Button ?? 0),
+        };
+        return Loc.F(i.Pressed ? "pttKeyHeld" : "pttKey", name);
     }
 
     private void DuckThresholdSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

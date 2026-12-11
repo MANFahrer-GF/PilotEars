@@ -21,7 +21,7 @@ public static class ConfigRules
     public const string StartWithWindows = "startWithWindows";
 
     /// <summary>Stored in settings.json but not part of the API: never shown, never set from outside.</summary>
-    public static readonly string[] InternalFields = { "vatsimDelayMigrated" };
+    public static readonly string[] InternalFields = { "vatsimDelayMigrated", "pttDeviceName" };
 
     /// <summary>True for a field of <see cref="InternalFields"/> (any letter case).</summary>
     public static bool IsInternal(string key) => InternalFields.Any(f => string.Equals(f, key, StringComparison.OrdinalIgnoreCase));
@@ -63,6 +63,10 @@ public static class ConfigRules
         Range("duckThreshold", old.DuckThreshold, next.DuckThreshold, 3e-4, 0.6);   // −70…−5 dB, like the slider
         Range("duckAttackMs", old.DuckAttackMs, next.DuckAttackMs, 1, 2000);
         Range("duckReleaseMs", old.DuckReleaseMs, next.DuckReleaseMs, 1, 10000);
+        Range("pttDuckAmount", old.PttDuckAmount, next.PttDuckAmount, 0, 1);
+        if (!string.IsNullOrEmpty(next.PttBinding) && next.PttBinding != old.PttBinding
+            && !Input.PttBinding.TryParse(next.PttBinding, out _))
+            throw Invalid("pttBinding", "must be \"key:<vk>\", \"mouse:<vk>\", \"joy:<guid>:<button>\", \"capture\" or null");
 
         if (next.Language != old.Language && next.Language is not ("DE" or "EN"))
             throw Invalid("language", "must be \"DE\" or \"EN\"");

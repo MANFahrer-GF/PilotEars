@@ -14,6 +14,12 @@ PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …)
 
 **Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
+### Was ist neu in 2.0.4
+
+- **Ducking nur noch für Discord:** Spielte Discord auf einem anderen Gerät als der Funk, machte Pilot Ears bisher das ganze Gerät leiser (bei starkem Ducking sogar stumm), also auch MSFS und alles andere, was dort lief. Jetzt wird nur noch Discord selbst leiser.
+- **Discord auch beim Senden:** Unter „Discord ducken“ gibt es „Auch beim Senden“. Solange du deine VATSIM-Sprechtaste hältst, wird Discord so viel leiser wie eingestellt, bei 100 % ist es ganz aus. Die Taste weist du mit „Taste zuweisen“ zu: einfach dieselbe Taste wie in vPilot drücken, auch ein Joystick-Knopf geht. vPilot meldet anderen Programmen nicht, wann du sendest, darum beobachtet Pilot Ears die Taste selbst. Die Einstellungsdatei von vPilot liest es nicht.
+- **Tipp für Discord:** Damit deine Freunde den Funkspruch nicht hören, stell in Discord unter Einstellungen → Tastenbelegungen die Aktion „Push to Mute“ auf dieselbe Taste (nur Tastatur- oder Maustaste). Push to Mute schaltet dein Mikrofon in Discord stumm, Pilot Ears macht Discord für dich leiser.
+
 ### Was ist neu in 2.0.3
 
 - **Mehr für AeroACARS:** `getStatus` liefert zusätzlich `details`: ob Discord gefunden ist, ob Funk an der Quelle ankommt (auch ausgeschaltet) und die Diagnose der Tonkette. Damit zeigt der Reiter „Pilot Ears“ in AeroACARS dasselbe wie dieses Fenster.
@@ -38,7 +44,7 @@ PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …)
 - **Gleichmäßige Lautstärke** – leise Piloten hoch, laute runter, Ziel einstellbar (Standard −18 dB)
 - **Spitzen-Schutz** – Look-ahead-Limiter, nichts wird lauter als die eingestellte Decke
 - **Richtung** – Funk links, Mitte oder rechts, gut zum Unterscheiden von Discord
-- **Discord bei Funk leiser** – findet Discord auf allen Geräten; auf dem Headset wird nur Discord leiser, auf einem eigenen Lautsprecher (Anker, Jabra, Yealink …) das ganze Gerät. Discord läuft nie durch PilotEars, du hörst es nie doppelt
+- **Discord bei Funk leiser** – findet Discord auf allen Geräten; es wird immer nur Discord leiser, auch auf einem eigenen Lautsprecher (Anker, Jabra, Yealink …); MSFS und andere Programme bleiben gleich laut (seit 2.0.4). Discord läuft nie durch PilotEars, du hörst es nie doppelt
 - **Vier Modi + eigene** – VATSIM (empfohlen), Live (kleinste Verzögerung), Kräftig, Natürlich
 - **A/B-Vergleich** – „Halten: Original hören“ zeigt sofort den Unterschied
 - **Gerät weg?** PilotEars verbindet sich automatisch neu
@@ -101,6 +107,12 @@ PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and 
 
 ![PilotEars 2.0](docs/screenshot-en.png)
 
+### What's new in 2.0.4
+
+- **Ducking only touches Discord:** if Discord played on a different device than the radio, Pilot Ears used to lower that whole device (and mute it when ducking hard), so MSFS and everything else on it went quiet too. Now only Discord itself is lowered.
+- **Discord also while you transmit:** "Duck Discord" now has "Also while I transmit". While you hold your VATSIM push-to-talk key, Discord gets as much quieter as set; at 100 % it is off. Assign the key with "Assign key": just press the same key as in vPilot, a joystick button works too. vPilot does not tell other programs when you transmit, so Pilot Ears watches the key itself. It does not read vPilot's settings file.
+- **Tip for Discord:** so your friends don't hear your radio call, set the action "Push to Mute" to the same key in Discord under Settings → Keybinds (keyboard or mouse key only). Push to Mute mutes your microphone in Discord, Pilot Ears turns Discord down for you.
+
 ### What's new in 2.0.3
 
 - **More for AeroACARS:** `getStatus` now also returns `details`: whether Discord was found, whether radio audio reaches the source (even while switched off) and the audio chain diagnostics. The "Pilot Ears" tab in AeroACARS now shows the same as this window.
@@ -123,7 +135,7 @@ PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and 
 - **Even loudness** – quiet pilots up, loud ones down, adjustable target (default −18 dB)
 - **Peak protection** – look-ahead limiter, nothing gets louder than the ceiling
 - **Direction** – radio left, centre or right, handy to tell it apart from Discord
-- **Duck Discord during radio** – finds Discord on any device; on your headset only Discord gets quieter, on its own speaker (Anker, Jabra, Yealink …) the whole device. Discord never goes through PilotEars, you never hear it twice
+- **Duck Discord during radio** – finds Discord on any device; only Discord ever gets quieter, also on its own speaker (Anker, Jabra, Yealink …); MSFS and other programs keep their level (since 2.0.4). Discord never goes through PilotEars, you never hear it twice
 - **Four modes + your own** – VATSIM (recommended), Live (lowest delay), Punchy, Natural
 - **A/B compare** – "Hold to hear the original" shows the difference instantly
 - **Device lost?** PilotEars reconnects automatically
@@ -203,7 +215,7 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 | `playTestTone` | – | `{"ok":true,"deviceId"}` (Gong auf dem Ausgabegerät · chime on the output device, ≈ 0,85 s) |
 | `listPresets` | – | `[{"name","builtIn"}]` |
 | `applyPreset` | `{"name":"VATSIM","custom":false?}` | neue Config · new config |
-| `autoDetectDiscord` | – | `{"deviceId","deviceName","mechanism":"session"\|"device"}` |
+| `autoDetectDiscord` | – | `{"deviceId","deviceName","mechanism":"session"}` (bis · until 2.0.3 auch · also `"device"`) |
 | `testDucking` | – | `{"ok":true,"sessions":n}` (2 s Discord leiser · Discord ducked for 2 s) |
 | `subscribeMeters` | `{"hz":15}` (0–30, `0` = aus · off) | `{"ok":true}` |
 | `showWindow` | – | `{"ok":true}` |
@@ -216,7 +228,7 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 
 **Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`
 
-**`details`** (nur in der Antwort auf `getStatus`, nie im `status`-Ereignis · only in the `getStatus` reply, never in `status` events): `{"discord":{"found","deviceNames","sessions","ducking","seenApps"},"sourceSignal","sourcePeakDb","engine":null|{"inputFormat","outputFormat","bufferedMs","targetMs","driftPpm","underruns"}}`. `sourceSignal` = Quellpegel über −55 dB in den letzten 2 s, gemessen am Endpunkt, also auch ausgeschaltet; `sourcePeakDb` = lautester Wert seit der letzten Abfrage. Der Endpunkt wird nur gelesen, solange alle paar Sekunden gefragt wird (etwa einmal je Sekunde) · source peak above −55 dB in the last 2 s, read from the endpoint, so also while off; `sourcePeakDb` = loudest since the last request. The endpoint is only read while someone asks every few seconds (about once a second). `engine` nur bei laufender Tonkette · only while running.
+**`details`** (nur in der Antwort auf `getStatus`, nie im `status`-Ereignis · only in the `getStatus` reply, never in `status` events): `{"discord":{"found","deviceNames","sessions","ducking","seenApps"},"sourceSignal","sourcePeakDb","engine":null|{"inputFormat","outputFormat","bufferedMs","targetMs","driftPpm","underruns"}}`. `sourceSignal` = Quellpegel über −55 dB in den letzten 2 s, gemessen am Endpunkt, also auch ausgeschaltet; `sourcePeakDb` = lautester Wert seit der letzten Abfrage. Der Endpunkt wird nur gelesen, solange alle paar Sekunden gefragt wird (etwa einmal je Sekunde) · source peak above −55 dB in the last 2 s, read from the endpoint, so also while off; `sourcePeakDb` = loudest since the last request. The endpoint is only read while someone asks every few seconds (about once a second). `engine` nur bei laufender Tonkette · only while running. Ab · since 2.0.4: `"ptt":{"binding","kind","code","keyName","device","button","pressed","capturing"}` = die Sprechtaste · the push-to-talk key (`kind` `key`/`mouse`/`joystick`, `button` ab 1 · from 1, `pressed` = gerade gedrückt · held now, `capturing` = wartet auf die Taste · waiting for the key).
 
 `vpilotDetected` = irgendein VATSIM-Programm läuft (vPilot, xPilot, swift, TrackAudio, Audio for VATSIM, VectorAudio, vatSys, CRC, vACS); der Name bleibt aus Kompatibilitätsgründen · any VATSIM pilot or controller voice client is running; the name stays for compatibility.
 
@@ -225,7 +237,7 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 - `meters` (nach · after `subscribeMeters`): `{"inPeak","inEnv","agcGainDb","limiterReductionDb","outPeak","discordLevel"}`. Pegel in dBFS (Untergrenze −120), Verstärkung und Limiter-Absenkung in dB (Absenkung ≤ 0), `discordLevel` = verbleibende Discord-Lautstärke 0..1. Spitzen seit dem letzten Ereignis, keine geht verloren.
 - `error`: `{"code","message"}` für Fehler ohne Anfrage · for errors nobody asked about (Gerät weg, Autostart fehlgeschlagen).
 
-**Fehlercodes · Error codes:** `no_devices`, `same_device`, `device_not_found`, `device_lost`, `already_running`, `start_failed`, `invalid_value`, `preset_not_found`, `discord_not_found`, `bad_request`, `unknown_command`, `shutting_down`, `internal_error`. Feste Codes, keine übersetzten Texte; `message` nur fürs Log. Ungültige Werte werden abgelehnt, nie still begrenzt. Bereiche wie die Regler im Fenster · ranges as in the window: `normalizerTargetDb` −30…−6, `limiterCeilingDb` −24…0, `limiterReleaseMs` 5…500, `limiterLookaheadMs` 0…200, `latencyMs` 10…200 (gilt ab dem nächsten Start · applies from the next start), `pan` −1…1, `duckAmount` 0…1.
+**Fehlercodes · Error codes:** `no_devices`, `same_device`, `device_not_found`, `device_lost`, `already_running`, `start_failed`, `invalid_value`, `preset_not_found`, `discord_not_found`, `bad_request`, `unknown_command`, `shutting_down`, `internal_error`. Feste Codes, keine übersetzten Texte; `message` nur fürs Log. Ungültige Werte werden abgelehnt, nie still begrenzt. Bereiche wie die Regler im Fenster · ranges as in the window: `normalizerTargetDb` −30…−6, `limiterCeilingDb` −24…0, `limiterReleaseMs` 5…500, `limiterLookaheadMs` 0…200, `latencyMs` 10…200 (gilt ab dem nächsten Start · applies from the next start), `pan` −1…1, `duckAmount` 0…1, `pttDuckAmount` 0…1 (2.0.4; 1 = Discord stumm · muted). `pttDuckEnabled` true/false. `pttBinding`: `"key:<vk>"`, `"mouse:<vk>"` (Mitte/4/5 · middle/4/5), `"joy:<DirectInput-Instanz-GUID>:<Knopf 0–127>"` oder · or `null`; der Sonderwert · the special value `"capture"` wartet bis 10 s auf die nächste gedrückte Taste und speichert sie · waits up to 10 s for the next key pressed and stores it; ein ausdrücklicher Wert beendet das Warten · an explicit value ends the wait.
 
 **Versionierung · Versioning:** `api` ist eine Ganzzahl. Neue Felder und Befehle dürfen dazukommen (Clients ignorieren Unbekanntes). Wer Bestehendes ändert, macht `api` 2 und eine neue Pipe `PilotEars.v2`.
 

@@ -27,14 +27,21 @@ public sealed class DiscordDucker : IDisposable
     public int MinHoldMs { get; set; } = 250;
     public int RescanIntervalMs { get; set; } = 1000;
 
+    // 2.0.4: Discord also goes down while the radio push-to-talk key is held.
+    // Own envelope (same attack/release); the stronger reduction wins.
+    public bool PttEnabled { get; set; }
+    public float PttDuckAmount { get; set; } = 1f;      // 1 = Discord silent
+    public Func<bool>? PttPressedProvider { get; set; }
+
     // "Discord" also matches DiscordPTB / DiscordCanary / DiscordDevelopment.
     public string[] ProcessNameMatches { get; set; } = { "Discord", "Vesktop", "ArmCord", "WebCord", "Dorion" };
     public string[] ExtraMatches { get; set; } = Array.Empty<string>();
 
-    // Also lower (and when hard-ducked, mute) the master of Discord's device.
-    // Needed for USB speakerphones whose DSP ignores per-app volume. Only ever
-    // applied to the ONE locked Discord device.
-    public bool DuckDeviceMasterAlso { get; set; }
+    // Only Discord's own app sessions are ever lowered, never a device's master
+    // volume: up to 2.0.3 Discord on its own device also lowered (and at hard
+    // ducking muted) that whole device, so MSFS and everything else playing
+    // there went quiet too (Thomas 11.12.2026: "nur Discord"). Old crash
+    // journals with device entries are still restored (DuckRestoreJournal).
 
     // ── diagnostics / UI ────────────────────────────────────────────────
     public string LastSeenProcessNames { get; private set; } = "";
@@ -54,14 +61,15 @@ public sealed class DiscordDucker : IDisposable
     public int LastDiscordSessionCount { get; private set; }
     public bool IsCurrentlyDucking { get; private set; }
     public float CurrentDuckAmount { get; private set; }
+    /// <summary>Reduction applied right now, 0…1 (radio or push-to-talk, the stronger one).</summary>
+    public float CurrentReduction { get; private set; }
+    public bool PttHeld { get; private set; }
     public bool IsRunning => _loopTask is not null;
 
     private DateTime _forceUntilUtc = DateTime.MinValue;
     private volatile bool _inForceTest;
 
     private readonly DuckVolumeTracker<string> _sessionVolumes = new();
-    private readonly DuckVolumeTracker<string> _deviceVolumes = new();
-    private readonly Dictionary<string, bool> _deviceOriginalMute = new();
     private readonly HashSet<string> _testMuted = new();
     private bool _journalWritten;
 
@@ -75,7 +83,6 @@ public sealed class DiscordDucker : IDisposable
     }
 
     private readonly List<CachedSession> _cache = new();
-    private MMDevice? _lockedDevice;          // for master-volume ducking
     private DateTime _lastScanUtc = DateTime.MinValue;
     private bool _rescanRequested = true;
     private readonly object _scanLock = new();
@@ -205,6 +212,7 @@ public sealed class DiscordDucker : IDisposable
     private void Loop(CancellationToken ct)
     {
         float currentDuck = 0f;
+        float pttDuck = 0f;
         bool wasDucking = false;
         DateTime holdUntilUtc = DateTime.MinValue;
         var enumerator = new MMDeviceEnumerator();
@@ -234,24 +242,30 @@ public sealed class DiscordDucker : IDisposable
                 }
                 wasDucking = shouldDuck;
 
+                bool ptt = false;
+                if (PttEnabled && PttPressedProvider is { } pressed)
+                {
+                    try { ptt = pressed(); } catch { ptt = false; }
+                }
+                PttHeld = ptt;
+
                 float target = shouldDuck ? 1f : 0f;
                 // One-pole envelope on MEASURED time: Windows timers tick at about 31 ms,
                 // not 20 ms, which used to make attack and release 1.5× slower than set.
                 float dtMs = (float)Math.Clamp(tickClock.Elapsed.TotalMilliseconds, 1, 200);
                 tickClock.Restart();
-                float tau = Math.Max(1, target > currentDuck ? AttackMs : ReleaseMs);
-                currentDuck += (target - currentDuck) * (1f - MathF.Exp(-dtMs / tau));
-                // End the exponential tail once it is inaudible (≈4.6 τ): the volume
-                // then snaps back to the exact original instead of crawling there.
-                if (!shouldDuck && currentDuck < 0.01f) currentDuck = 0f;
+                currentDuck = Envelope(currentDuck, target, dtMs, AttackMs, ReleaseMs);
+                pttDuck = Envelope(pttDuck, ptt ? 1f : 0f, dtMs, AttackMs, ReleaseMs);
+                float reduction = Reduction(currentDuck, DuckAmount, pttDuck, PttEnabled ? PttDuckAmount : 0f);
                 CurrentDuckAmount = currentDuck;
-                IsCurrentlyDucking = currentDuck > 0.05f;
+                CurrentReduction = reduction;
+                IsCurrentlyDucking = currentDuck > 0.05f || pttDuck > 0.05f;
 
                 lock (_scanLock)
                 {
                     if (_rescanRequested || (now - _lastScanUtc).TotalMilliseconds >= RescanIntervalMs)
                         Rescan(enumerator, ignoreLock: false);
-                    Apply(currentDuck);
+                    Apply(reduction, forceMute: forced && currentDuck > 0.3f);
                 }
             }
             catch { /* per-tick races — retry next poll */ }
@@ -261,6 +275,8 @@ public sealed class DiscordDucker : IDisposable
 
         lock (_scanLock) RestoreAllLocked();
         CurrentDuckAmount = 0f;
+        CurrentReduction = 0f;
+        PttHeld = false;
     }
 
     // ── enumeration (≤ 1×/s) ────────────────────────────────────────────
@@ -280,7 +296,6 @@ public sealed class DiscordDucker : IDisposable
 
         foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
         {
-            bool keepDevice = false;
             try
             {
                 string devId = device.ID;
@@ -316,17 +331,9 @@ public sealed class DiscordDucker : IDisposable
                     catch { }
                     finally { if (!keep) try { s?.Dispose(); } catch { } }
                 }
-
-                if (!string.IsNullOrEmpty(PinnedDeviceId) &&
-                    string.Equals(devId, PinnedDeviceId, StringComparison.OrdinalIgnoreCase))
-                {
-                    try { _lockedDevice?.Dispose(); } catch { }
-                    _lockedDevice = device;
-                    keepDevice = true;
-                }
             }
             catch { /* endpoint unreachable (sleeping BT, unplugged HDMI…) */ }
-            finally { if (!keepDevice) try { device.Dispose(); } catch { } }
+            finally { try { device.Dispose(); } catch { } }
         }
 
         // A session that leaves the list (other device pinned, app closed) gets
@@ -352,9 +359,25 @@ public sealed class DiscordDucker : IDisposable
 
     // ── per tick (20 ms) ────────────────────────────────────────────────
 
-    private void Apply(float duck)
+    /// <summary>
+    /// One-pole envelope on measured time. The exponential tail ends once it is
+    /// inaudible (below 0.01): the volume then snaps back to the exact original.
+    /// </summary>
+    internal static float Envelope(float current, float target, float dtMs, int attackMs, int releaseMs)
     {
-        bool forceMute = _inForceTest && duck > 0.3f;
+        float tau = Math.Max(1, target > current ? attackMs : releaseMs);
+        current += (target - current) * (1f - MathF.Exp(-dtMs / tau));
+        if (target <= 0f && current < 0.01f) current = 0f;
+        return current;
+    }
+
+    /// <summary>How much quieter Discord is: the stronger of radio ducking and push-to-talk ducking.</summary>
+    internal static float Reduction(float radioEnvelope, float radioAmount, float pttEnvelope, float pttAmount) =>
+        Math.Clamp(Math.Max(radioEnvelope * radioAmount, pttEnvelope * pttAmount), 0f, 1f);
+
+    // reduction: newVol = orig × (1 − reduction)
+    private void Apply(float duck, bool forceMute)
+    {
         bool anyWrite = false;
 
         foreach (var cs in _cache)
@@ -372,7 +395,7 @@ public sealed class DiscordDucker : IDisposable
                 {
                     // Only undo a mute WE set — never override the user's own mute.
                     if (_testMuted.Remove(cs.Key) && sav.Mute) sav.Mute = false;
-                    var write = _sessionVolumes.Update(cs.Key, sav.Volume, duck, DuckAmount);
+                    var write = _sessionVolumes.Update(cs.Key, sav.Volume, duck, 1f);
                     if (write is float v) { sav.Volume = v; anyWrite = true; }
                 }
 
@@ -385,23 +408,6 @@ public sealed class DiscordDucker : IDisposable
             }
         }
 
-        if (DuckDeviceMasterAlso && _lockedDevice is not null)
-        {
-            try
-            {
-                var ep = _lockedDevice.AudioEndpointVolume;
-                var id = _lockedDevice.ID;
-                if (!_deviceOriginalMute.ContainsKey(id)) _deviceOriginalMute[id] = ep.Mute;
-
-                var write = _deviceVolumes.Update(id, ep.MasterVolumeLevelScalar, duck, DuckAmount);
-                if (write is float v) { ep.MasterVolumeLevelScalar = v; anyWrite = true; }
-
-                bool shouldMute = duck * DuckAmount > 0.5f || (_deviceOriginalMute[id] && duck < DuckVolumeTracker<string>.IdleThreshold);
-                if (ep.Mute != shouldMute) ep.Mute = shouldMute;
-            }
-            catch { _rescanRequested = true; }
-        }
-
         // crash-safety journal: written when a duck begins, removed at idle
         if (anyWrite && duck >= DuckVolumeTracker<uint>.IdleThreshold && !_journalWritten)
         {
@@ -409,7 +415,7 @@ public sealed class DiscordDucker : IDisposable
             _journalWritten = true;
         }
         else if (_journalWritten && duck < DuckVolumeTracker<uint>.IdleThreshold &&
-                 !_sessionVolumes.HasPendingDuck && !_deviceVolumes.HasPendingDuck)
+                 !_sessionVolumes.HasPendingDuck)
         {
             DuckRestoreJournal.Delete();
             _journalWritten = false;
@@ -422,12 +428,6 @@ public sealed class DiscordDucker : IDisposable
         foreach (var cs in _cache)
             if (_sessionVolumes.TryGetOriginal(cs.Key, out var v))
                 data.Sessions.Add(new DuckRestoreJournal.SessionEntry { Pid = cs.Pid, InstanceId = cs.Key, ProcessName = cs.Name, Volume = v, TestMuted = _testMuted.Contains(cs.Key) });
-        foreach (var (id, v) in _deviceVolumes.Originals)
-            data.Devices.Add(new DuckRestoreJournal.DeviceEntry
-            {
-                Id = id, Volume = v,
-                WasMuted = _deviceOriginalMute.TryGetValue(id, out var m) && m,
-            });
         DuckRestoreJournal.Write(data);
     }
 
@@ -465,34 +465,10 @@ public sealed class DiscordDucker : IDisposable
             catch { }
         }
 
-        if (_deviceVolumes.Originals.Count > 0)
-        {
-            try
-            {
-                var enumerator = new MMDeviceEnumerator();
-                foreach (var (id, vol) in _deviceVolumes.Originals)
-                {
-                    try
-                    {
-                        using var dev = enumerator.GetDevice(id);
-                        var ep = dev.AudioEndpointVolume;
-                        ep.Mute = _deviceOriginalMute.TryGetValue(id, out var m) && m;
-                        ep.MasterVolumeLevelScalar = vol;
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-        }
-
         _sessionVolumes.Clear();
-        _deviceVolumes.Clear();
-        _deviceOriginalMute.Clear();
         _testMuted.Clear();
         foreach (var cs in _cache) try { cs.Control.Dispose(); } catch { }
         _cache.Clear();
-        try { _lockedDevice?.Dispose(); } catch { }
-        _lockedDevice = null;
         _rescanRequested = true;
         DuckRestoreJournal.Delete();
         _journalWritten = false;

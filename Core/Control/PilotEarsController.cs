@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using NAudio.CoreAudioApi;
 using PilotEars.Audio;
@@ -29,6 +30,9 @@ public sealed class PilotEarsController : IDisposable
     private readonly List<MeterTap> _taps = new();
 
     private volatile Settings _cfg;
+    private readonly Input.PttWatcher _ptt = new();
+    private volatile StrongBox<Input.PttBinding>? _pttBox;
+    private CancellationTokenSource? _captureCts;
     private volatile ControllerStatus _status = null!;   // set in the constructor
     private EngineState _state;
     private int _reconnectAttempts;
@@ -86,6 +90,7 @@ public sealed class PilotEarsController : IDisposable
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
         _ducker = new DiscordDucker(() => _engine.CurrentInputEnvelope);
+        _ducker.PttPressedProvider = () => _pttBox is { } b && _ptt.IsPressed(b.Value);
         // remember which run died: a loss event that is still queued when the
         // devices were switched must not tear down the new, healthy chain
         _engine.UnexpectedlyStopped += ex =>
@@ -278,12 +283,66 @@ public sealed class PilotEarsController : IDisposable
             rest.Remove(key);
         }
 
+        // "pttBinding": "capture" is no value: it starts assigning the key (StartPttCapture)
+        bool capture = false;
+        var pk = rest.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, "pttBinding", StringComparison.OrdinalIgnoreCase));
+        if (pk is not null && rest[pk] is JsonValue pv && pv.TryGetValue<string>(out var ps) && ps == PttCaptureValue)
+        {
+            rest.Remove(pk);
+            capture = true;
+        }
+
         // dry run first (same thread, nothing can change in between)
         ConfigRules.Validate(_cfg, ConfigRules.Merge(_cfg, rest), DeviceExists);
         if (startWithWindows is { } on && on != _autoStart.IsEnabled && !_autoStart.SetEnabled(on))
             throw new ControllerException(ErrorCodes.Internal, "Windows refused to change the autostart entry");
-        return ReplaceConfig(old => ConfigRules.Merge(old, rest), source, saveNow: true);
+        var result = ReplaceConfig(old =>
+        {
+            var next = ConfigRules.Merge(old, rest);
+            if (next.PttBinding != old.PttBinding) next.PttDeviceName = null;   // the stored name belonged to the old key
+            return next;
+        }, source, saveNow: true);
+        if (capture) StartPttCapture(source);
+        else if (pk is not null) CancelPttCapture();   // an explicit key (or none) ends a running capture
+        return result;
     });
+
+    // ═══════════════════════════ push-to-talk ═══════════════════════════
+
+    /// <summary>setConfig value of "pttBinding" that starts assigning instead of setting a key.</summary>
+    public const string PttCaptureValue = "capture";
+    private const int PttCaptureSeconds = 10;
+
+    /// <summary>True while PilotEars waits for the next key or joystick button (≤ 10 s).</summary>
+    public bool PttCapturing => Volatile.Read(ref _captureCts) is not null;
+
+    /// <summary>
+    /// Waits up to 10 s for the next key, mouse button (not left/right) or
+    /// joystick button and stores it as the push-to-talk key. A second call
+    /// starts over; a timeout keeps the old key.
+    /// </summary>
+    public void StartPttCapture(object? source = null)
+    {
+        if (_disposed) return;
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref _captureCts, cts)?.Cancel();
+        _ = Task.Run(async () =>
+        {
+            (Input.PttBinding Binding, string? DeviceName)? got = null;
+            try { got = await _ptt.CaptureAsync(TimeSpan.FromSeconds(PttCaptureSeconds), cts.Token).ConfigureAwait(false); }
+            catch { }
+            if (Interlocked.CompareExchange(ref _captureCts, null, cts) != cts) return;   // a newer capture took over
+            cts.Dispose();
+            if (got is { } g && !_disposed)
+            {
+                try { UpdateConfig(s => { s.PttBinding = g.Binding.ToString(); s.PttDeviceName = g.DeviceName; }, source, saveNow: true); }
+                catch { }
+            }
+        });
+    }
+
+    /// <summary>Stops a running capture; the old key stays.</summary>
+    public void CancelPttCapture() => Interlocked.Exchange(ref _captureCts, null)?.Cancel();
 
     /// <summary>"Start with Windows": PilotEars' own entry in the user's Run key.</summary>
     public bool StartWithWindows => _autoStart.IsEnabled;
@@ -301,6 +360,7 @@ public sealed class PilotEarsController : IDisposable
         next.InputDeviceId = NullIfEmpty(next.InputDeviceId);
         next.OutputDeviceId = NullIfEmpty(next.OutputDeviceId);
         next.DiscordSourceDeviceId = NullIfEmpty(next.DiscordSourceDeviceId);
+        next.PttBinding = NullIfEmpty(next.PttBinding);
         ConfigRules.Validate(old, next, DeviceExists);
         _cfg = next;
 
@@ -412,6 +472,9 @@ public sealed class PilotEarsController : IDisposable
 
     private void ApplyToDucker(Settings c)
     {
+        _ducker.PttEnabled = c.PttDuckEnabled;
+        _ducker.PttDuckAmount = c.PttDuckAmount;
+        _pttBox = Input.PttBinding.TryParse(c.PttBinding, out var ptt) ? new StrongBox<Input.PttBinding>(ptt) : null;
         _ducker.Enabled = c.DuckEnabled;
         _ducker.DuckAmount = c.DuckAmount;
         _ducker.TriggerThreshold = c.DuckThreshold;
@@ -419,11 +482,6 @@ public sealed class PilotEarsController : IDisposable
         _ducker.ReleaseMs = Math.Max(1, c.DuckReleaseMs);
         // A device the user picked restricts ducking to it; automatic = every device.
         _ducker.PinnedDeviceId = c.DiscordSourceDeviceId;
-        // Discord on its own device (e.g. a USB speakerphone): duck + mute that
-        // device's master, per-app volume alone is often ignored by USB DSPs.
-        // Same device as the radio: per-app only (must not quiet the radio).
-        _ducker.DuckDeviceMasterAlso = c.DiscordSourceDeviceId is not null && c.OutputDeviceId is not null
-                                       && !SameId(c.DiscordSourceDeviceId, c.OutputDeviceId);
     }
 
     // ═══════════════════════════ Discord ═══════════════════════════
@@ -441,7 +499,7 @@ public sealed class PilotEarsController : IDisposable
         if (!found || string.IsNullOrEmpty(id))
             throw new ControllerException(ErrorCodes.DiscordNotFound, "no Discord audio session found");
         UpdateConfig(s => s.DiscordSourceDeviceId = id, source, saveNow: true);
-        return new DiscordDetection(id, names, _ducker.DuckDeviceMasterAlso ? "device" : "session");
+        return new DiscordDetection(id, names, "session");   // only Discord's own sessions, never the device (2.0.4)
     }
 
     /// <summary>Ducks Discord for 2 s; returns how many sessions reacted (0 = none found).</summary>
@@ -602,7 +660,25 @@ public sealed class PilotEarsController : IDisposable
             chain = new EngineDiagnostics(_engine.InputFormatDescription ?? "", _engine.OutputFormatDescription ?? "",
                 Math.Round(b.AverageBufferedMs, 1), Math.Round(b.TargetMs, 1), Math.Round(b.DriftCorrectionPpm, 1), b.Underruns);
         return new ControllerDetails(discord, SourceSignalActive(now, Volatile.Read(ref _lastSourceSignal)),
-            Math.Round(MeterSnapshot.ToDb(peak), 1), chain);
+            Math.Round(MeterSnapshot.ToDb(peak), 1), chain, GetPttInfo());
+    }
+
+    /// <summary>The push-to-talk key and whether it is held (also while the audio is off).</summary>
+    public PttInfo GetPttInfo()
+    {
+        var box = _pttBox;
+        bool capturing = PttCapturing;
+        if (box is null) return new PttInfo(null, null, null, null, null, null, false, capturing);
+        var b = box.Value;
+        bool pressed;
+        try { pressed = _ducker.IsRunning ? _ducker.PttHeld : _ptt.IsPressed(b); }
+        catch { pressed = false; }
+        return b.Kind switch
+        {
+            Input.PttKind.Key => new PttInfo(b.ToString(), "key", b.Code, Input.PttWatcher.KeyName(b.Code), null, null, pressed, capturing),
+            Input.PttKind.Mouse => new PttInfo(b.ToString(), "mouse", b.Code, null, null, null, pressed, capturing),
+            _ => new PttInfo(b.ToString(), "joystick", b.Code, null, _cfg.PttDeviceName, b.Code + 1, pressed, capturing),
+        };
     }
 
     internal static bool SourceSignalActive(long now, long lastSignal) => lastSignal != 0 && now - lastSignal < SourceSignalHoldMs;
@@ -796,6 +872,8 @@ public sealed class PilotEarsController : IDisposable
                 _disposed = true;
                 StopCore();
                 _ducker.Dispose();
+                CancelPttCapture();
+                _ptt.Dispose();
                 _cfg.Save(_settingsPath);
             });
         }

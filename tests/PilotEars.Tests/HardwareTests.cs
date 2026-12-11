@@ -159,6 +159,147 @@ public class HardwareTests
         Assert.Equal(0, limiter.ClipCount);
     }
 
+    // 2.0.4: while the push-to-talk key is held Discord goes down by its own
+    // amount (1 = silent), the stronger of radio and push-to-talk wins, and the
+    // volume comes back exactly. Real session (this process plays "Discord").
+    [HardwareFact]
+    public async Task Push_to_talk_ducks_discord_off_and_restores_it()
+    {
+        var device = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        DuckRestoreJournal.FilePath = Path.Combine(Path.GetTempPath(), $"pilotears-journal-{Guid.NewGuid():N}.json");
+        using var tone = PlayTone(device, 440, -40f, out _);
+        await Task.Delay(500);
+        var session = tone.SessionVolume;
+        session.Volume = 0.8f;
+        try
+        {
+            float trigger = 0f;
+            bool held = false;
+            using var ducker = new DiscordDucker(() => trigger)
+            {
+                ProcessNameMatches = Array.Empty<string>(),
+                ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
+                PinnedDeviceId = device.ID,
+                Enabled = false,               // radio ducking off: push-to-talk works on its own
+                DuckAmount = 0.6f,
+                AttackMs = 30, ReleaseMs = 200, MinHoldMs = 100, TriggerThreshold = 0.02f,
+                PttEnabled = true, PttDuckAmount = 1f, PttPressedProvider = () => held,
+            };
+            ducker.Start();
+            await Task.Delay(1500);
+            Assert.True(ducker.LastDiscordSessionCount > 0, $"own session not found; seen: {ducker.LastSeenProcessNames}");
+
+            held = true;
+            await Task.Delay(700);
+            _log.WriteLine($"ptt held: {session.Volume:F3}, reduction {ducker.CurrentReduction:F3}");
+            Assert.True(ducker.PttHeld);
+            Assert.InRange(session.Volume, 0f, 0.01f);           // Discord off
+            Assert.True(File.Exists(DuckRestoreJournal.FilePath), "crash journal not written while ducked");
+            held = false;
+            await Task.Delay(1500);
+            Assert.Equal(0.8f, session.Volume, 3);
+
+            // both at once with radio ducking on: radio 0.6 is stronger than ptt 0.3
+            ducker.Enabled = true;
+            ducker.PttDuckAmount = 0.3f;
+            trigger = 1f; held = true;
+            await Task.Delay(700);
+            _log.WriteLine($"radio+ptt: {session.Volume:F3}");
+            Assert.InRange(session.Volume, 0.8f * 0.4f - 0.03f, 0.8f * 0.4f + 0.03f);
+            trigger = 0f;                                      // radio ends, still transmitting: ptt 0.3
+            await Task.Delay(1500);
+            _log.WriteLine($"ptt only 0.3: {session.Volume:F3}");
+            Assert.InRange(session.Volume, 0.8f * 0.7f - 0.03f, 0.8f * 0.7f + 0.03f);
+            held = false;
+            await Task.Delay(1500);
+            Assert.Equal(0.8f, session.Volume, 3);
+
+            ducker.Stop();
+            Assert.False(File.Exists(DuckRestoreJournal.FilePath), "journal left behind after clean stop");
+        }
+        finally { session.Volume = 1f; }
+    }
+
+    // 2.0.4 (Thomas 11.12.2026: "auch MSFS und alle Zusatzprogramme ... nur
+    // Discord"): Ducking lowers only Discord's own session. The master volume
+    // and mute of Discord's device stay untouched, even at full ducking, so
+    // MSFS and everything else on that device keep their level.
+    [HardwareFact]
+    public async Task Ducking_never_touches_the_device_master()
+    {
+        var device = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
+        DuckRestoreJournal.FilePath = Path.Combine(Path.GetTempPath(), $"pilotears-journal-{Guid.NewGuid():N}.json");
+        var ep = device.AudioEndpointVolume;
+        float masterVorher = ep.MasterVolumeLevelScalar;
+        bool stummVorher = ep.Mute;
+        using var tone = PlayTone(device, 440, -40f, out _);
+        await Task.Delay(500);
+        var session = tone.SessionVolume;
+        session.Volume = 0.8f;
+        try
+        {
+            float trigger = 0f;
+            using var ducker = new DiscordDucker(() => trigger)
+            {
+                ProcessNameMatches = Array.Empty<string>(),
+                ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
+                PinnedDeviceId = device.ID,          // Discord on its own device, as on Thomas' PC
+                Enabled = true, DuckAmount = 1f,     // hardest ducking (2.0.3 also muted the device here)
+                AttackMs = 30, ReleaseMs = 200, MinHoldMs = 100, TriggerThreshold = 0.02f,
+            };
+            ducker.Start();
+            await Task.Delay(1500);
+            Assert.True(ducker.LastDiscordSessionCount > 0, $"own session not found; seen: {ducker.LastSeenProcessNames}");
+            trigger = 1f;
+            float masterMin = 1f; bool jeStumm = false;
+            for (int i = 0; i < 16; i++)
+            {
+                await Task.Delay(50);
+                masterMin = MathF.Min(masterMin, ep.MasterVolumeLevelScalar);
+                jeStumm |= ep.Mute;
+            }
+            _log.WriteLine($"session {session.Volume:F3}, master {masterVorher:F3} -> min {masterMin:F3}, mute {jeStumm}");
+            Assert.InRange(session.Volume, 0f, 0.01f);                 // Discord itself is down
+            Assert.Equal(masterVorher, masterMin, 3);                  // the device is not
+            Assert.Equal(stummVorher, jeStumm);
+            trigger = 0f;
+            await Task.Delay(1500);
+            Assert.Equal(0.8f, session.Volume, 3);
+            ducker.Stop();
+        }
+        finally { session.Volume = 1f; ep.Mute = stummVorher; ep.MasterVolumeLevelScalar = masterVorher; }
+    }
+
+    [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    // A real key press (F13, sent through Windows' input queue) is assigned by
+    // "capture" and then seen as held by the watcher, outside any window of ours.
+    [HardwareFact]
+    public async Task Capture_and_watcher_see_a_real_key_press()
+    {
+        const byte F13 = 0x7C;
+        using var w = new PilotEars.Input.PttWatcher();
+        var capture = w.CaptureAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(300);
+        keybd_event(F13, 0, 0, UIntPtr.Zero);
+        try
+        {
+            var got = await capture;
+            Assert.NotNull(got);
+            Assert.Equal("key:124", got!.Value.Binding.ToString());
+            Assert.True(w.IsPressed(got.Value.Binding));
+            _log.WriteLine($"key name: {PilotEars.Input.PttWatcher.KeyName(F13)}");
+            Assert.False(string.IsNullOrEmpty(PilotEars.Input.PttWatcher.KeyName(F13)));
+            keybd_event(F13, 0, 2 /* KEYEVENTF_KEYUP */, UIntPtr.Zero);
+            await Task.Delay(50);
+            Assert.False(w.IsPressed(got.Value.Binding));
+        }
+        finally { keybd_event(F13, 0, 2, UIntPtr.Zero); }
+
+        // nothing pressed: capture gives up after its timeout
+        Assert.Null(await w.CaptureAsync(TimeSpan.FromMilliseconds(400)));
+    }
+
     [HardwareFact]
     public async Task Ducking_restores_the_exact_volume_after_many_transmissions()
     {

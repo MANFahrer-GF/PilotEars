@@ -243,6 +243,11 @@ public sealed class PipeServer : IDisposable
             ["inputFormat"] = e.InputFormat, ["outputFormat"] = e.OutputFormat, ["bufferedMs"] = R(e.BufferedMs, 1),
             ["targetMs"] = R(e.TargetMs, 1), ["driftPpm"] = R(e.DriftPpm, 1), ["underruns"] = e.Underruns,
         } : null,
+        ["ptt"] = new JsonObject
+        {
+            ["binding"] = d.Ptt.Binding, ["kind"] = d.Ptt.Kind, ["code"] = d.Ptt.Code, ["keyName"] = d.Ptt.KeyName,
+            ["device"] = d.Ptt.Device, ["button"] = d.Ptt.Button, ["pressed"] = d.Ptt.Pressed, ["capturing"] = d.Ptt.Capturing,
+        },
     };
 
     public static JsonObject MetersJson(in MeterSnapshot m) => new()

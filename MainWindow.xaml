@@ -252,6 +252,26 @@
                                                      VerticalAlignment="Center" Margin="0,0,10,0"/>
                                     </DockPanel>
                                 </StackPanel>
+                                <!-- 2.0.4: Discord also goes down while the radio push-to-talk key is held -->
+                                <DockPanel Margin="0,16,0,6">
+                                    <CheckBox x:Name="PttDuckBox" DockPanel.Dock="Right" Style="{StaticResource Switch}"
+                                              Checked="PttDuck_Changed" Unchecked="PttDuck_Changed" Tag="pttTitle"/>
+                                    <TextBlock Style="{StaticResource Label}" Tag="pttTitle" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <StackPanel x:Name="PttControls">
+                                    <DockPanel>
+                                        <TextBlock x:Name="PttAmountLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/>
+                                        <TextBlock Style="{StaticResource Label}" Tag="pttAmount"/>
+                                    </DockPanel>
+                                    <Slider x:Name="PttAmountSlider" Minimum="0" Maximum="1" Value="1" SmallChange="0.05" LargeChange="0.1"
+                                            ValueChanged="PttAmountSlider_ValueChanged" Tag="pttAmount" Foreground="{StaticResource WarmGradient}"/>
+                                    <DockPanel Margin="0,8,0,0">
+                                        <Button x:Name="PttClearButton" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Tag="pttClear" Click="PttClear_Click" Margin="8,0,0,0"/>
+                                        <Button x:Name="PttAssignButton" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Tag="pttAssign" Click="PttAssign_Click" MinWidth="84"/>
+                                        <Ellipse x:Name="PttDot" Width="7" Height="7" Fill="{StaticResource TextTertiary}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="PttKeyText" Style="{StaticResource Hint}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                                     <Button x:Name="DiscordAutoBtn" Style="{StaticResource GhostButton}" Tag="btnFind" Click="DiscordAutoBtn_Click" Margin="0,0,8,0" MinWidth="84"/>
                                     <Button x:Name="TestDuckButton" Style="{StaticResource GhostButton}" Tag="btnTest" Click="TestDuckButton_Click" MinWidth="84"/>

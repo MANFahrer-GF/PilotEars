@@ -52,7 +52,14 @@ public sealed record ControllerStatus(
 /// whether vPilot's audio reaches the source device (also while switched off) and the
 /// audio chain. <see cref="Engine"/> is null while the audio is off.
 /// </summary>
-public sealed record ControllerDetails(DiscordInfo Discord, bool SourceSignal, double SourcePeakDb, EngineDiagnostics? Engine);
+public sealed record ControllerDetails(DiscordInfo Discord, bool SourceSignal, double SourcePeakDb, EngineDiagnostics? Engine, PttInfo Ptt);
+
+/// <summary>
+/// 2.0.4: the radio push-to-talk key PilotEars watches. Kind "key" / "mouse" /
+/// "joystick" or null; KeyName = Windows' name of a keyboard key; Device = the
+/// joystick's name; Button counts from 1; Pressed = held right now.
+/// </summary>
+public sealed record PttInfo(string? Binding, string? Kind, int? Code, string? KeyName, string? Device, int? Button, bool Pressed, bool Capturing);
 
 /// <summary>Discord as the ducker last saw it; <see cref="SeenApps"/> lists the apps playing sound.</summary>
 public sealed record DiscordInfo(bool Found, string DeviceNames, int Sessions, bool Ducking, string SeenApps);

@@ -175,6 +175,44 @@ public class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void Ptt_settings_are_checked_and_capture_is_no_value()
+    {
+        using var ctl = Create();
+        Assert.False(ctl.Config.PttDuckEnabled);                  // off until the user turns it on
+        Assert.Equal(1f, ctl.Config.PttDuckAmount);               // then Discord goes off
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["pttDuckAmount"] = 1.5 })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["pttBinding"] = "key:1" })));
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["pttDeviceName"] = "x" })));   // internal
+
+        ctl.SetConfig(new JsonObject { ["pttDuckEnabled"] = true, ["pttDuckAmount"] = 0.7, ["pttBinding"] = "key:124" });
+        Assert.Equal("key:124", ctl.Config.PttBinding);
+        Assert.Equal(0.7f, ctl.Config.PttDuckAmount, 3);
+        var i = ctl.GetPttInfo();
+        Assert.Equal("key", i.Kind);
+        Assert.Equal(124, i.Code);
+        Assert.False(i.Capturing);
+
+        // "capture" starts assigning and keeps the old key until a new one is pressed
+        ctl.SetConfig(new JsonObject { ["pttBinding"] = "capture" });
+        Assert.Equal("key:124", ctl.Config.PttBinding);
+        Assert.True(ctl.GetPttInfo().Capturing);
+        ctl.SetConfig(new JsonObject { ["pttBinding"] = "key:124" });   // an explicit key ends the capture (AeroACARS "Cancel")
+        Assert.False(ctl.GetPttInfo().Capturing);
+        ctl.SetConfig(new JsonObject { ["pttBinding"] = "capture" });
+        ctl.CancelPttCapture();
+        Assert.False(ctl.GetPttInfo().Capturing);
+
+        // a joystick name belongs to its key: a new key from outside drops it
+        ctl.UpdateConfig(s => { s.PttBinding = "joy:6f1d2b60-d5a0-11cf-bfc7-444553540000:4"; s.PttDeviceName = "Yoke"; });
+        var j = ctl.GetPttInfo();
+        Assert.Equal(("joystick", "Yoke", 5), (j.Kind, j.Device, j.Button));
+        ctl.SetConfig(new JsonObject { ["pttBinding"] = "" });
+        Assert.Null(ctl.Config.PttBinding);
+        Assert.Null(ctl.Config.PttDeviceName);
+        Assert.Null(ctl.GetPttInfo().Binding);
+    }
+
+    [Fact]
     public void The_migration_marker_cannot_be_reset_from_outside()
     {
         using var ctl = Create();
@@ -550,6 +588,21 @@ public class PipeServerTests : IDisposable
         Assert.Equal(-120, d["sourcePeakDb"]!.GetValue<double>());
         Assert.True(d.ContainsKey("engine"));
         Assert.Null(d["engine"]);   // audio off
+        var ptt = d["ptt"]!.AsObject();                     // 2.0.4
+        Assert.Null(ptt["binding"]);
+        Assert.False(ptt["pressed"]!.GetValue<bool>());
+        Assert.False(ptt["capturing"]!.GetValue<bool>());
+        await c.Call("setConfig", new JsonObject { ["pttBinding"] = "capture" });
+        var p2 = (await c.Call("getStatus"))["result"]!["details"]!["ptt"]!;
+        Assert.True(p2["capturing"]!.GetValue<bool>());
+        _ctl.CancelPttCapture();
+        await c.Call("setConfig", new JsonObject { ["pttBinding"] = "mouse:5" });
+        var p3 = (await c.Call("getStatus"))["result"]!["details"]!["ptt"]!;
+        Assert.Equal("mouse", p3["kind"]!.GetValue<string>());
+        Assert.Equal(5, p3["code"]!.GetValue<int>());
+        var cfg = (await c.Call("getConfig"))["result"]!.AsObject();
+        Assert.Equal("mouse:5", cfg["pttBinding"]!.GetValue<string>());
+        Assert.False(cfg.ContainsKey("pttDeviceName"));      // internal
 
         await c.Call("applyPreset", new JsonObject { ["name"] = "Aggressive" });
         var ev = await c.WaitForEvent("status", e => e["preset"]?.GetValue<string>() == "Aggressive");
