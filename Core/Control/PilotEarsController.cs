@@ -366,8 +366,6 @@ public sealed class PilotEarsController : IDisposable
 
         ApplyToEngine(next);
         ApplyToDucker(next);
-        if (!SameId(old.DiscordSourceDeviceId, next.DiscordSourceDeviceId) && next.DiscordSourceDeviceId is not null)
-            _ducker.LastDiscordDeviceId = next.DiscordSourceDeviceId;
         RecomputeActivePreset();
 
         bool devicesChanged = !SameId(old.InputDeviceId, next.InputDeviceId) || !SameId(old.OutputDeviceId, next.OutputDeviceId);
@@ -480,25 +478,22 @@ public sealed class PilotEarsController : IDisposable
         _ducker.TriggerThreshold = c.DuckThreshold;
         _ducker.AttackMs = Math.Max(1, c.DuckAttackMs);
         _ducker.ReleaseMs = Math.Max(1, c.DuckReleaseMs);
-        // A picked device is only shown first; Discord is ducked on every device (2.0.5).
-        _ducker.PinnedDeviceId = c.DiscordSourceDeviceId;
     }
 
     // ═══════════════════════════ Discord ═══════════════════════════
 
-    /// <summary>Finds the device Discord plays on and picks it as the shown device (ducking covers every device).</summary>
+    /// <summary>Scans for Discord now; ducking covers every device it plays on (2.0.6: nothing is saved).</summary>
     /// <exception cref="ControllerException">discord_not_found</exception>
-    public async Task<DiscordDetection> AutoDetectDiscordAsync(object? source = null)
+    public async Task<DiscordDetection> AutoDetectDiscordAsync()
     {
         // Free scan across all devices with a few retries — Discord's session
-        // can be momentarily inactive. The scan ignores the pinned device.
+        // can be momentarily inactive.
         bool found = await _ducker.ScanWithRetryAsync(attempts: 4, delayMs: 150).ConfigureAwait(false);
 
         var id = _ducker.LastDiscordDeviceId;
         var names = _ducker.LastDiscordDeviceNames;
         if (!found || string.IsNullOrEmpty(id))
             throw new ControllerException(ErrorCodes.DiscordNotFound, "no Discord audio session found");
-        UpdateConfig(s => s.DiscordSourceDeviceId = id, source, saveNow: true);
         return new DiscordDetection(id, names, "session");   // only Discord's own sessions, never the device (2.0.4)
     }
 

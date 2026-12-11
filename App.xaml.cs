@@ -88,6 +88,8 @@ public partial class App : System.Windows.Application
         Pipe = new PipeServer(Controller, AppVersion());
         Pipe.ShowWindowRequested += () => Dispatcher.BeginInvoke(() => ShowMainWindow());
         Pipe.ShutdownRequested += () => Dispatcher.BeginInvoke(Quit);
+        Pipe.PendingUpdateVersion = () => PendingUpdateInfo?.TargetFullRelease.Version.ToString();
+        Pipe.ApplyUpdateRequested += () => Dispatcher.BeginInvoke(ApplyPendingUpdateAndQuit);
         Pipe.Start();
         // the tray follows changes made over the pipe (language, tray option)
         Controller.ConfigChanged += (cfg, _) => Dispatcher.BeginInvoke(() =>
@@ -99,6 +101,10 @@ public partial class App : System.Windows.Application
         // Fire-and-forget update check on startup. Downloads in the background
         // and notifies MainWindow via UpdateReady so user sees a visible pill.
         _ = TryCheckForUpdatesAsync();
+        // Pilot Ears often runs for days in the tray: look again now and then.
+        _updateTimer = new System.Windows.Threading.DispatcherTimer { Interval = UpdateRecheck };
+        _updateTimer.Tick += (_, _) => { if (PendingUpdateInfo is null) _ = TryCheckForUpdatesAsync(); };
+        _updateTimer.Start();
 
         if (_startedHeadless) UpdateTray();
         else ShowMainWindow(atStartup: true);
@@ -154,6 +160,26 @@ public partial class App : System.Windows.Application
     {
         if (_startedHeadless && !_quitting) UpdateTray();
         else Quit();
+    }
+
+    private static readonly TimeSpan UpdateRecheck = TimeSpan.FromHours(6);
+    private System.Windows.Threading.DispatcherTimer? _updateTimer;
+
+    /// <summary>
+    /// Installs the downloaded update after Pilot Ears has exited and starts it
+    /// again the same way (window or --headless). Used by the window's update
+    /// button and by AeroACARS (showWindow with update:true).
+    /// </summary>
+    public void ApplyPendingUpdateAndQuit()
+    {
+        try
+        {
+            if (PendingUpdateManager is { } mgr && PendingUpdateInfo is { } info)
+                mgr.WaitExitThenApplyUpdates(info.TargetFullRelease, silent: false, restart: true,
+                    restartArgs: StartedHeadless ? new[] { "--headless" } : Array.Empty<string>());
+        }
+        catch { /* Velopack applies it on the next manual launch */ }
+        Quit();
     }
 
     public void Quit()

@@ -577,6 +577,39 @@ public class PipeServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_is_reported_and_showWindow_with_update_installs_it_after_the_reply()
+    {
+        int shown = 0, applied = 0;
+        _server.ShowWindowRequested += () => Interlocked.Increment(ref shown);
+        _server.ApplyUpdateRequested += () => Interlocked.Increment(ref applied);
+        using var c = new TestClient(_pipeName);
+
+        // nothing ready: no update, update:true just shows the window
+        var d = (await c.Call("getStatus"))["result"]!["details"]!.AsObject();
+        Assert.True(d.ContainsKey("update"));
+        Assert.Null(d["update"]);
+        var r = (await c.Call("showWindow", new JsonObject { ["update"] = true }))["result"]!;
+        Assert.False(r["updating"]!.GetValue<bool>());
+        Assert.Equal(1, shown);
+        Assert.Equal(0, applied);
+
+        // an update is downloaded and ready
+        _server.PendingUpdateVersion = () => "2.0.7";
+        var u = (await c.Call("getStatus"))["result"]!["details"]!["update"]!;
+        Assert.Equal("2.0.7", u["version"]!.GetValue<string>());
+        // a plain showWindow (older AeroACARS) still only shows the window
+        Assert.False((await c.Call("showWindow"))["result"]!["updating"]!.GetValue<bool>());
+        Assert.Equal(2, shown);
+        Assert.Equal(0, applied);
+        // update:true installs it, but only after the answer went out
+        var r2 = await c.Call("showWindow", new JsonObject { ["update"] = true });
+        Assert.True(r2["result"]!["updating"]!.GetValue<bool>());
+        for (int i = 0; i < 100 && Volatile.Read(ref applied) == 0; i++) await Task.Delay(20);
+        Assert.Equal(1, applied);
+        Assert.Equal(2, shown);
+    }
+
+    [Fact]
     public async Task GetStatus_carries_details_but_status_events_do_not()
     {
         using var c = new TestClient(_pipeName);

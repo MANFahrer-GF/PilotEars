@@ -51,15 +51,6 @@ public sealed class DiscordDucker : IDisposable
     public float LastDiscordPeak { get; private set; }
     public string? LastDiscordDeviceId { get; set; }
 
-    /// <summary>
-    /// The device the USER picked for Discord, or null for automatic. It only
-    /// picks the device shown and metered as "Discord's"; ducking always covers
-    /// Discord's sessions on every device. Since 2.0.4 only Discord's own sessions
-    /// are lowered, so a device restriction only missed Discord: Thomas' Discord
-    /// voice moved to his Jabra speakerphone while "Find" had pinned the Realtek
-    /// speakers, and nothing got quieter (11.12.2026).
-    /// </summary>
-    public string? PinnedDeviceId { get; set; }
     public int LastDiscordSessionCount { get; private set; }
     public bool IsCurrentlyDucking { get; private set; }
     public float CurrentDuckAmount { get; private set; }
@@ -189,11 +180,11 @@ public sealed class DiscordDucker : IDisposable
     }
 
     /// <summary>One enumeration pass without changing any volume (Auto button).</summary>
-    public void ScanOnce(bool ignoreLock = false)
+    public void ScanOnce()
     {
         try
         {
-            lock (_scanLock) Rescan(new MMDeviceEnumerator(), ignoreLock);
+            lock (_scanLock) Rescan(new MMDeviceEnumerator());
         }
         catch { }
     }
@@ -202,7 +193,7 @@ public sealed class DiscordDucker : IDisposable
     {
         for (int i = 0; i < attempts; i++)
         {
-            await Task.Run(() => ScanOnce(ignoreLock: true));
+            await Task.Run(() => ScanOnce());
             if (LastDiscordSessionCount > 0) return true;
             if (i < attempts - 1) await Task.Delay(delayMs);
         }
@@ -266,7 +257,7 @@ public sealed class DiscordDucker : IDisposable
                 lock (_scanLock)
                 {
                     if (_rescanRequested || (now - _lastScanUtc).TotalMilliseconds >= RescanIntervalMs)
-                        Rescan(enumerator, ignoreLock: false);
+                        Rescan(enumerator);
                     Apply(reduction, forceMute: forced && currentDuck > 0.3f);
                 }
             }
@@ -283,27 +274,26 @@ public sealed class DiscordDucker : IDisposable
 
     // ── enumeration (≤ 1×/s) ────────────────────────────────────────────
 
-    private void Rescan(MMDeviceEnumerator enumerator, bool ignoreLock)
+    // Discord is ducked on every device it plays on; there is no device choice
+    // any more (2.0.6). Up to 2.0.4 a picked device restricted ducking, and
+    // Thomas' Discord voice on his Jabra speakerphone was never lowered because
+    // "Find" had pinned the Realtek speakers (11.12.2026).
+    private void Rescan(MMDeviceEnumerator enumerator)
     {
         _rescanRequested = false;
         _lastScanUtc = DateTime.UtcNow;
 
         var seen = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var fresh = new List<CachedSession>();
-        string? bestDevId = null, bestDevName = null;     // loudest Discord device
-        string? pinDevId = null, pinDevName = null;       // the picked device, if Discord plays there
+        string? bestDevId = null;                          // loudest Discord device: shown and metered
         var devicePeaks = new Dictionary<string, float>(StringComparer.Ordinal);   // name → loudest Discord session
         float bestPeak = 0f;
-
-        var lockedId = PinnedDeviceId;
-        bool isLocked = !ignoreLock && !string.IsNullOrEmpty(lockedId);
 
         foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
         {
             try
             {
                 string devId = device.ID;
-                bool pickedDevice = isLocked && string.Equals(devId, lockedId, StringComparison.OrdinalIgnoreCase);
 
                 var sessions = device.AudioSessionManager.Sessions;
                 if (sessions is null) continue;
@@ -328,9 +318,7 @@ public sealed class DiscordDucker : IDisposable
                         {
                             bestPeak = peak;
                             bestDevId = devId;
-                            bestDevName = devName;
                         }
-                        if (pickedDevice) { pinDevId = devId; pinDevName = devName; }
                         devicePeaks[devName] = Math.Max(peak, devicePeaks.GetValueOrDefault(devName));
                         fresh.Add(new CachedSession { Pid = pid, Key = SessionKey(s, pid), Name = name, Control = s, DeviceId = devId });
                         keep = true;
@@ -357,19 +345,14 @@ public sealed class DiscordDucker : IDisposable
         LastDiscordSessionCount = fresh.Count;
         LastSeenProcessNames = string.Join(", ", seen);
         LastDiscordPeak = bestPeak;
-        // The shown/metered device: the picked one while Discord plays there,
-        // otherwise the loudest. ID, meter and the first name always agree.
-        if (pinDevId is not null) { bestDevId = pinDevId; bestDevName = pinDevName; }
         if (bestDevId is not null) LastDiscordDeviceId = bestDevId;
-        // Every device Discord plays on (all of them get ducked), the shown one
-        // first, then by level: while nobody talks all levels are 0 and "Find"
-        // picked the first device, so naming only that one looked like the wrong
-        // device was found (Thomas 11.12.2026).
+        // Every device Discord plays on (all of them get ducked), loudest first:
+        // while nobody talks all levels are 0, and naming only one device looked
+        // like "Find" had found the wrong one (Thomas 11.12.2026).
         if (fresh.Count > 0)
             LastDiscordDeviceNames = string.Join(", ", devicePeaks
                 .Where(kv => kv.Key.Length > 0)
-                .OrderByDescending(kv => kv.Key == bestDevName)
-                .ThenByDescending(kv => kv.Value)
+                .OrderByDescending(kv => kv.Value)
                 .Select(kv => kv.Key));
     }
 
@@ -489,7 +472,7 @@ public sealed class DiscordDucker : IDisposable
         DuckRestoreJournal.Delete();
         _journalWritten = false;
 
-        // LastDiscordDeviceId / Names are the user's device pick — keep them.
+        // LastDiscordDeviceId / Names: the last devices seen — keep them for the display.
         LastDiscordSessionCount = 0;
         LastDiscordOriginalVolume = null;
         LastDiscordAppliedVolume = null;

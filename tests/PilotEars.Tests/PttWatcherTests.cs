@@ -111,7 +111,16 @@ public class PttWatcherTests
         var capture = w.CaptureAsync(TimeSpan.FromSeconds(3));
         await Task.Delay(PttWatcher.SettleRounds * PttWatcher.SettleStepMs + 150);
         Assert.False(capture.IsCompleted);
-        src.Set(3, true);
+        // Press button 4 like a person would: if the watcher was still settling
+        // (a loaded test machine starts its thread late) the press counts as held
+        // and is ignored by design, so let go and press again. Pressing once at
+        // a fixed time was red on the Sim-PC under load (11.12.2026).
+        for (int i = 0; i < 20 && !capture.IsCompleted; i++)
+        {
+            src.Set(3, true);
+            await Task.WhenAny(capture, Task.Delay(100));
+            if (!capture.IsCompleted) { src.Set(3, false); await Task.Delay(60); }
+        }
         var got = await capture;
         Assert.NotNull(got);
         Assert.Equal(Button4, got!.Value.Binding);

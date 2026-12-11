@@ -31,9 +31,8 @@ public sealed class Settings
 
     public string Language { get; set; } = "EN";
 
-    // Device where Discord plays — shown and metered first when Discord has a
-    // session there. Discord is ducked on every device (2.0.5). Never mixed
-    // into PilotEars's output.
+    // Unused since 2.0.6 (Discord is ducked on every device, no device choice).
+    // Kept so older AeroACARS pages can still read and send it.
     public string? DiscordSourceDeviceId { get; set; }
 
     public List<PresetData> CustomPresets { get; set; } = new();

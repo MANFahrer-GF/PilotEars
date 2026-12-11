@@ -54,8 +54,6 @@ public class HardwareTests
                ?? throw new InvalidOperationException($"No active render device matching '{nameFragment}'.");
     }
 
-    private static string FindRenderById(string id) => new MMDeviceEnumerator().GetDevice(id).FriendlyName;
-
     private static WaveFormat MixFormat(MMDevice d)
     {
         using var c = d.CreateAudioClient();
@@ -192,7 +190,6 @@ public class HardwareTests
             {
                 ProcessNameMatches = Array.Empty<string>(),
                 ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
-                PinnedDeviceId = device.ID,
                 Enabled = false,               // radio ducking off: push-to-talk works on its own
                 DuckAmount = 0.6f,
                 AttackMs = 30, ReleaseMs = 200, MinHoldMs = 100, TriggerThreshold = 0.02f,
@@ -256,7 +253,6 @@ public class HardwareTests
             {
                 ProcessNameMatches = Array.Empty<string>(),
                 ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
-                PinnedDeviceId = device.ID,          // Discord on its own device, as on Thomas' PC
                 Enabled = true, DuckAmount = 1f,     // hardest ducking (2.0.3 also muted the device here)
                 AttackMs = 30, ReleaseMs = 200, MinHoldMs = 100, TriggerThreshold = 0.02f,
             };
@@ -333,7 +329,6 @@ public class HardwareTests
         {
             ProcessNameMatches = Array.Empty<string>(),
             ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
-            PinnedDeviceId = device.ID,
             DuckAmount = 0.6f,
             AttackMs = 30,
             ReleaseMs = 200,
@@ -368,7 +363,7 @@ public class HardwareTests
     }
 
     [HardwareFact]
-    public async Task Picking_a_device_never_stops_ducking_Discord_on_other_devices()
+    public async Task Discord_is_ducked_on_every_device_and_the_loudest_is_shown_first()
     {
         // Regression 1: in automatic mode the first scan locked onto one device;
         // Discord sessions on the other devices then left the list while ducked
@@ -376,12 +371,13 @@ public class HardwareTests
         // Regression 2 (2.0.4, 11.12.2026): a picked device kept Discord on any
         // other device from being ducked at all (Discord voice on the Jabra,
         // Realtek pinned by "Find": push-to-talk at 100 % left Discord loud).
+        // Since 2.0.6 there is no device choice: every device, loudest shown.
         var devA = FindRender(Env("PILOTEARS_HW_OUTPUT", "ARZOPA"));
         var devB = FindRender(Env("PILOTEARS_HW_OUTPUT2", "G733"));
         DuckRestoreJournal.FilePath = Path.Combine(Path.GetTempPath(), $"pilotears-journal-{Guid.NewGuid():N}.json");
 
         using var toneA = PlayTone(devA, 440, -45f, out _);
-        using var toneB = PlayTone(devB, 440, -45f, out _);
+        using var toneB = PlayTone(devB, 440, -20f, out _);   // B is where "Discord" talks
         await Task.Delay(500);
         var volA = toneA.SessionVolume; var volB = toneB.SessionVolume;
         volA.Volume = 0.9f; volB.Volume = 0.7f;
@@ -392,52 +388,22 @@ public class HardwareTests
             {
                 ProcessNameMatches = Array.Empty<string>(),
                 ExtraMatches = new[] { Process.GetCurrentProcess().ProcessName },
-                PinnedDeviceId = null,                 // automatic: every device
                 DuckAmount = 0.5f, AttackMs = 30, ReleaseMs = 150, MinHoldMs = 100, TriggerThreshold = 0.02f,
             };
             ducker.Start();
             await Task.Delay(1300);
-            trigger = 1f;
-            await Task.Delay(2500);                    // several rescans while ducked
-            _log.WriteLine($"auto mode, ducked: A {volA.Volume:F3}, B {volB.Volume:F3}");
-            Assert.InRange(volA.Volume, 0.43f, 0.47f);
-            Assert.InRange(volB.Volume, 0.33f, 0.37f); // both stay ducked: no self-lock any more
-
-            ducker.PinnedDeviceId = devA.ID;           // user picks device A mid-duck
-            await Task.Delay(1500);
-            _log.WriteLine($"A pinned: A {volA.Volume:F3}, B {volB.Volume:F4}");
-            Assert.InRange(volA.Volume, 0.43f, 0.47f);
-            Assert.InRange(volB.Volume, 0.33f, 0.37f); // B is Discord too: stays ducked
-            Assert.Equal(devA.ID, ducker.LastDiscordDeviceId);   // A is still the shown device
-            // every device is named, the picked one first (all of them get ducked);
-            // the test process may also play on further devices
-            Assert.StartsWith(devA.FriendlyName + ", ", ducker.LastDiscordDeviceNames);
-            Assert.Contains(devB.FriendlyName, ducker.LastDiscordDeviceNames);
-
-            trigger = 0f;
-            await Task.Delay(1500);
-            Assert.Equal(0.9f, volA.Volume, 3);
-            Assert.Equal(0.7f, volB.Volume, 3);
-
-            ducker.PinnedDeviceId = devB.ID;           // B picked, A quiet before the duck
-            trigger = 1f;
-            await Task.Delay(2500);
-            _log.WriteLine($"B pinned, ducked: A {volA.Volume:F3}, B {volB.Volume:F3}");
-            Assert.InRange(volA.Volume, 0.43f, 0.47f); // ducked although B is picked
-            Assert.InRange(volB.Volume, 0.33f, 0.37f);
+            // the loudest device is shown and leads the names; every device is named
+            // (the test process may also hold silent sessions on further devices)
+            _log.WriteLine($"shown {ducker.LastDiscordDeviceNames}");
             Assert.Equal(devB.ID, ducker.LastDiscordDeviceId);
             Assert.StartsWith(devB.FriendlyName + ", ", ducker.LastDiscordDeviceNames);
+            Assert.Contains(devA.FriendlyName, ducker.LastDiscordDeviceNames);
 
-            // A picked device where Discord has no session: the shown device falls
-            // back to one Discord really plays on, and its name leads the list.
-            ducker.PinnedDeviceId = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}";
-            await Task.Delay(1500);
-            Assert.NotNull(ducker.LastDiscordDeviceId);
-            Assert.NotEqual(ducker.PinnedDeviceId, ducker.LastDiscordDeviceId);
-            string shown = FindRenderById(ducker.LastDiscordDeviceId!);
-            Assert.StartsWith(shown, ducker.LastDiscordDeviceNames);
-            Assert.InRange(volA.Volume, 0.43f, 0.47f); // still ducked everywhere
-            Assert.InRange(volB.Volume, 0.33f, 0.37f);
+            trigger = 1f;
+            await Task.Delay(2500);                    // several rescans while ducked
+            _log.WriteLine($"ducked: A {volA.Volume:F3}, B {volB.Volume:F3}");
+            Assert.InRange(volA.Volume, 0.43f, 0.47f);
+            Assert.InRange(volB.Volume, 0.33f, 0.37f); // both stay ducked
 
             trigger = 0f;
             await Task.Delay(1500);

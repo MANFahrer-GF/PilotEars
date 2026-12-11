@@ -14,6 +14,11 @@ PilotEars sitzt zwischen deinem VATSIM-Programm (vPilot, xPilot, TrackAudio …)
 
 **Keine Treiber, keine virtuellen Kabel** – PilotEars nutzt Windows-WASAPI-Loopback.
 
+### Was ist neu in 2.0.6
+
+- **Keine Discord-Gerätewahl mehr.** Pilot Ears findet Discord auf allen Geräten selbst und macht es überall leiser; das Feld „Discord spielt auf“ ist weg. „Finden“ sucht nur noch neu, angezeigt wird das Gerät, auf dem Discord gerade am lautesten ist.
+- **Update aus AeroACARS.** Liegt ein Update bereit, zeigt AeroACARS im Reiter „Pilot Ears“ den Knopf „Jetzt aktualisieren“; Pilot Ears installiert es und startet neu. Pilot Ears sucht außerdem alle 6 Stunden nach Updates, nicht nur beim Start.
+
 ### Was ist neu in 2.0.5
 
 - **Discord wird auf jedem Gerät leiser.** Spielt Discord auf einem anderen Gerät als dem, das „Finden“ gespeichert hat (z. B. ein Headset oder eine Freisprecheinrichtung), wurde es bisher nicht leiser, weder bei Funk noch beim Senden. Das gewählte Gerät bestimmt jetzt nur noch die Anzeige; „Gefunden auf“ nennt alle Geräte, auf denen Discord läuft.
@@ -110,6 +115,11 @@ PilotEars sits between your VATSIM program (vPilot, xPilot, TrackAudio …) and 
 **No drivers, no virtual cables** – PilotEars uses Windows WASAPI loopback.
 
 ![PilotEars 2.0](docs/screenshot-en.png)
+
+### What's new in 2.0.6
+
+- **No Discord device choice any more.** PilotEars finds Discord on every device by itself and ducks it everywhere; the "Discord plays on" field is gone. "Find" only searches again; the device where Discord is loudest right now is shown.
+- **Update from AeroACARS.** When an update is ready, the "Pilot Ears" tab in AeroACARS shows an "Update now" button; PilotEars installs it and restarts. PilotEars also looks for updates every 6 hours, not only at startup.
 
 ### What's new in 2.0.5
 
@@ -223,10 +233,10 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 | `playTestTone` | – | `{"ok":true,"deviceId"}` (Gong auf dem Ausgabegerät · chime on the output device, ≈ 0,85 s) |
 | `listPresets` | – | `[{"name","builtIn"}]` |
 | `applyPreset` | `{"name":"VATSIM","custom":false?}` | neue Config · new config |
-| `autoDetectDiscord` | – | `{"deviceId","deviceName","mechanism":"session"}` (bis · until 2.0.3 auch · also `"device"`) |
+| `autoDetectDiscord` | – | `{"deviceId","deviceName","mechanism":"session"}` (bis · until 2.0.3 auch · also `"device"`; ab · since 2.0.6 wird nichts gespeichert · nothing is saved) |
 | `testDucking` | – | `{"ok":true,"sessions":n}` (2 s Discord leiser · Discord ducked for 2 s) |
 | `subscribeMeters` | `{"hz":15}` (0–30, `0` = aus · off) | `{"ok":true}` |
-| `showWindow` | – | `{"ok":true}` |
+| `showWindow` | `{"update":true}` optional (ab · since 2.0.6) | `{"ok":true,"updating":bool}`; mit `update` und bereitem Update wird es installiert und Pilot Ears startet neu, sonst öffnet sich das Fenster · with `update` and an update ready it is installed and PilotEars restarts, else the window opens |
 | `shutdown` | – | `{"ok":true}`, danach beendet · then exits |
 
 - **`customPresets`** wird mit `setConfig` immer als ganze Liste ersetzt · is always replaced as a whole list: lesen, ändern, ganz zurückschicken · read, change, send back whole. `null` → `invalid_value`.
@@ -236,7 +246,7 @@ Andere Programme auf deinem PC (z. B. Flug-Tools) können PilotEars fernsteuern.
 
 **Status:** `{"running","state":"off"|"running"|"reconnecting","bypass","inputDeviceId","outputDeviceId","vpilotDetected","duckingActive","preset","presetIsCustom","latencyMs","reconnectAttempts","lastError":null|{"code","message"}}`
 
-**`details`** (nur in der Antwort auf `getStatus`, nie im `status`-Ereignis · only in the `getStatus` reply, never in `status` events): `{"discord":{"found","deviceNames","sessions","ducking","seenApps"},"sourceSignal","sourcePeakDb","engine":null|{"inputFormat","outputFormat","bufferedMs","targetMs","driftPpm","underruns"}}`. `sourceSignal` = Quellpegel über −55 dB in den letzten 2 s, gemessen am Endpunkt, also auch ausgeschaltet; `sourcePeakDb` = lautester Wert seit der letzten Abfrage. Der Endpunkt wird nur gelesen, solange alle paar Sekunden gefragt wird (etwa einmal je Sekunde) · source peak above −55 dB in the last 2 s, read from the endpoint, so also while off; `sourcePeakDb` = loudest since the last request. The endpoint is only read while someone asks every few seconds (about once a second). `engine` nur bei laufender Tonkette · only while running. Ab · since 2.0.4: `"ptt":{"binding","kind","code","keyName","device","button","pressed","capturing"}` = die Sprechtaste · the push-to-talk key (`kind` `key`/`mouse`/`joystick`, `button` ab 1 · from 1, `pressed` = gerade gedrückt · held now, `capturing` = wartet auf die Taste · waiting for the key).
+**`details`** (nur in der Antwort auf `getStatus`, nie im `status`-Ereignis · only in the `getStatus` reply, never in `status` events): `{"discord":{"found","deviceNames","sessions","ducking","seenApps"},"sourceSignal","sourcePeakDb","engine":null|{"inputFormat","outputFormat","bufferedMs","targetMs","driftPpm","underruns"}}`. `sourceSignal` = Quellpegel über −55 dB in den letzten 2 s, gemessen am Endpunkt, also auch ausgeschaltet; `sourcePeakDb` = lautester Wert seit der letzten Abfrage. Der Endpunkt wird nur gelesen, solange alle paar Sekunden gefragt wird (etwa einmal je Sekunde) · source peak above −55 dB in the last 2 s, read from the endpoint, so also while off; `sourcePeakDb` = loudest since the last request. The endpoint is only read while someone asks every few seconds (about once a second). `engine` nur bei laufender Tonkette · only while running. Ab · since 2.0.4: `"ptt":{"binding","kind","code","keyName","device","button","pressed","capturing"}` = die Sprechtaste · the push-to-talk key (`kind` `key`/`mouse`/`joystick`, `button` ab 1 · from 1, `pressed` = gerade gedrückt · held now, `capturing` = wartet auf die Taste · waiting for the key). Ab · since 2.0.6: `"update":null|{"version"}` = heruntergeladenes, bereites Update · downloaded update ready to install.
 
 `vpilotDetected` = irgendein VATSIM-Programm läuft (vPilot, xPilot, swift, TrackAudio, Audio for VATSIM, VectorAudio, vatSys, CRC, vACS); der Name bleibt aus Kompatibilitätsgründen · any VATSIM pilot or controller voice client is running; the name stays for compatibility.
 

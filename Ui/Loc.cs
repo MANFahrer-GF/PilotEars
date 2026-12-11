@@ -112,7 +112,6 @@ public static class Loc
         ["testOk"]         = "✓ {0} found",
         ["testFailed"]     = "✗ No Discord audio",
         ["notFoundMsg"]    = "Discord wasn't detected. Open Discord and play any sound (e.g. the mic test), then try again.",
-        ["notInListMsg"]   = "Discord was detected on: {0}\n\nThat device isn't in the list though – please pick it manually.",
         ["sameDeviceNote"] = "Discord plays on the same device as your headset. That's fine – PilotEars turns down only Discord, not the whole device.",
 
         ["setupTitle"]     = "Devices",
@@ -123,8 +122,6 @@ public static class Loc
         ["step2"]          = "Output – your headset",
         ["testTone"]       = "♪ Test tone",
         ["testTone.tip"]   = "Plays a short chime on this device.",
-        ["step3"]          = "Discord plays on (optional)",
-        ["discordSrcNone"] = "(automatic)",
         ["sameDevices"]    = "Source and output must be two different devices.",
 
         ["fineTitle"]      = "Fine-tuning",
@@ -260,7 +257,6 @@ public static class Loc
         ["testOk"]         = "✓ {0} gefunden",
         ["testFailed"]     = "✗ Kein Discord-Audio",
         ["notFoundMsg"]    = "Discord wurde nicht erkannt. Discord öffnen und irgendeinen Ton abspielen (z. B. Mikrofontest), dann nochmal.",
-        ["notInListMsg"]   = "Discord wurde erkannt auf: {0}\n\nDieses Gerät ist aber nicht in der Liste – bitte manuell wählen.",
         ["sameDeviceNote"] = "Discord läuft auf demselben Gerät wie dein Headset. Kein Problem – PilotEars senkt dann nur Discord ab, nicht das ganze Gerät.",
 
         ["setupTitle"]     = "Geräte",
@@ -271,8 +267,6 @@ public static class Loc
         ["step2"]          = "Ausgabe – dein Headset",
         ["testTone"]       = "♪ Testton",
         ["testTone.tip"]   = "Spielt einen kurzen Gong auf diesem Gerät.",
-        ["step3"]          = "Discord spielt auf (optional)",
-        ["discordSrcNone"] = "(automatisch)",
         ["sameDevices"]    = "Quelle und Ausgabe müssen zwei verschiedene Geräte sein.",
 
         ["fineTitle"]      = "Feintuning",

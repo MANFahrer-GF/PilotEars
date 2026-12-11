@@ -303,17 +303,7 @@ public partial class MainWindow : Window
         UpdateBanner.Visibility = Visibility.Visible;
     }
 
-    private void UpdateBanner_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (App.PendingUpdateManager is { } mgr && App.PendingUpdateInfo is { } info)
-                mgr.WaitExitThenApplyUpdates(info.TargetFullRelease, silent: false, restart: true,
-                    restartArgs: App.Current.StartedHeadless ? new[] { "--headless" } : Array.Empty<string>());
-        }
-        catch { /* Velopack applies it on the next manual launch */ }
-        App.Current.Quit();
-    }
+    private void UpdateBanner_Click(object sender, RoutedEventArgs e) => App.Current.ApplyPendingUpdateAndQuit();
 
     // ═══════════════════════════ live display (30 fps) ═══════════════════════════
 
@@ -495,9 +485,6 @@ public partial class MainWindow : Window
         {
             InputDeviceBox.ItemsSource = devices;
             OutputDeviceBox.ItemsSource = devices.ToList();
-            var discordChoices = new List<DeviceItem> { new("", Loc.T("discordSrcNone")) };
-            discordChoices.AddRange(devices);
-            DiscordSourceBox.ItemsSource = discordChoices;
             SelectDevicesFromConfig();
 
             // New user: preselect nothing for the source (it must be an UNUSED
@@ -525,8 +512,6 @@ public partial class MainWindow : Window
                 InputDeviceBox.SelectedItem = ins.FirstOrDefault(d => SameId(d.Id, c.InputDeviceId));
             if (OutputDeviceBox.ItemsSource is List<DeviceItem> outs)
                 OutputDeviceBox.SelectedItem = outs.FirstOrDefault(d => SameId(d.Id, c.OutputDeviceId));
-            if (DiscordSourceBox.ItemsSource is List<DeviceItem> dis && dis.Count > 0)
-                DiscordSourceBox.SelectedItem = dis.FirstOrDefault(d => SameId(d.Id, c.DiscordSourceDeviceId ?? "")) ?? dis[0];
         }
         finally { _suppressDeviceSelectionEvent = was; }
         UpdateSetupState();
@@ -571,13 +556,6 @@ public partial class MainWindow : Window
         if (!Set(s => { s.InputDeviceId = inId ?? s.InputDeviceId; s.OutputDeviceId = outId ?? s.OutputDeviceId; }, saveNow: true))
             SelectDevicesFromConfig();
         UpdateSetupState();
-    }
-
-    private void DiscordSourceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loaded || _suppressDeviceSelectionEvent) return;
-        var id = (DiscordSourceBox.SelectedItem as DeviceItem)?.Id;
-        Set(s => s.DiscordSourceDeviceId = string.IsNullOrEmpty(id) ? null : id, saveNow: true);
     }
 
     private async void TestToneButton_Click(object sender, RoutedEventArgs e)
@@ -1006,16 +984,6 @@ public partial class MainWindow : Window
         RebuildExtraPrograms();
         App.Current.UpdateTray();
         UpdateLabels();
-        if (DiscordSourceBox.ItemsSource is List<DeviceItem> items && items.Count > 0 && items[0].Id == "")
-        {
-            // relabel the "(automatic)" entry without losing the selection
-            var sel = DiscordSourceBox.SelectedIndex;
-            items[0] = new DeviceItem("", Loc.T("discordSrcNone"));
-            _suppressDeviceSelectionEvent = true;
-            DiscordSourceBox.Items.Refresh();
-            DiscordSourceBox.SelectedIndex = sel;
-            _suppressDeviceSelectionEvent = false;
-        }
         _status = (Status)(-1);
         UpdateStatus(DateTime.UtcNow);
         if (Cfg.Language != lang) Set(s => s.Language = lang, saveNow: true);
@@ -1052,7 +1020,7 @@ public partial class MainWindow : Window
         DiscordAutoBtn.IsEnabled = false;
         DiscordAutoBtn.Content = "…";
         DiscordDetection? found = null;
-        try { found = await _ctl.AutoDetectDiscordAsync(this); }
+        try { found = await _ctl.AutoDetectDiscordAsync(); }
         catch (ControllerException ex) { ShowError(ex); }
         finally
         {
@@ -1061,21 +1029,9 @@ public partial class MainWindow : Window
         }
         if (found is null) return;
 
-        // the device list may predate the device Discord uses: refresh once
-        if (FindDiscordItemById(found.DeviceId) is null) await LoadDevicesAsync(disableWhileLoading: false);
-        if (FindDiscordItemById(found.DeviceId) is null)
-        {
-            MessageBox.Show(this, Loc.F("notInListMsg", found.DeviceNames), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        SelectDevicesFromConfig();
         if (SameId(Cfg.OutputDeviceId, found.DeviceId))
             MessageBox.Show(this, Loc.T("sameDeviceNote"), "PilotEars", MessageBoxButton.OK, MessageBoxImage.Information);
     }
-
-    private DeviceItem? FindDiscordItemById(string? id) =>
-        string.IsNullOrEmpty(id) ? null
-        : (DiscordSourceBox.ItemsSource as IEnumerable<DeviceItem>)?.FirstOrDefault(d => SameId(d.Id, id));
 
     private async void TestDuckButton_Click(object sender, RoutedEventArgs e)
     {

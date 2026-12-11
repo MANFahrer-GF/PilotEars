@@ -33,6 +33,13 @@ public sealed class PipeServer : IDisposable
     public event Action? ShowWindowRequested;
     /// <summary>A client sent <c>shutdown</c>; raised after the answer went out.</summary>
     public event Action? ShutdownRequested;
+    /// <summary>
+    /// A client sent <c>showWindow</c> with <c>update: true</c> while an update was
+    /// ready; raised after the answer went out (the app installs it and restarts).
+    /// </summary>
+    public event Action? ApplyUpdateRequested;
+    /// <summary>Version of the update that is downloaded and ready to install, else null (set by the app).</summary>
+    public Func<string?>? PendingUpdateVersion { get; set; }
 
     public PipeServer(PilotEarsController controller, string appVersion, string pipeName = DefaultPipeName)
     {
@@ -116,7 +123,10 @@ public sealed class PipeServer : IDisposable
             {
                 // details only on request (they change all the time), never in status events
                 var o = StatusJson(_ctl.Status);
-                o["details"] = DetailsJson(_ctl.GetDetails());
+                var details = DetailsJson(_ctl.GetDetails());
+                // 2.0.6: AeroACARS offers "update now" when this is set
+                details["update"] = PendingUpdateVersion?.Invoke() is { } v ? new JsonObject { ["version"] = v } : null;
+                o["details"] = details;
                 return o;
             }
             case "getDevices":
@@ -175,7 +185,7 @@ public sealed class PipeServer : IDisposable
             }
             case "autoDetectDiscord":
             {
-                var d = await _ctl.AutoDetectDiscordAsync(client).ConfigureAwait(false);
+                var d = await _ctl.AutoDetectDiscordAsync().ConfigureAwait(false);
                 return new JsonObject { ["deviceId"] = d.DeviceId, ["deviceName"] = d.DeviceNames, ["mechanism"] = d.Mechanism };
             }
             case "testDucking":
@@ -194,8 +204,19 @@ public sealed class PipeServer : IDisposable
                 return new JsonObject { ["ok"] = true };
             }
             case "showWindow":
+            {
+                // 2.0.6: update:true installs a ready update (Pilot Ears restarts);
+                // without one ready it just shows the window. Older versions ignore
+                // the argument and show the window with its update button.
+                bool update = args["update"]?.GetValueKind() == JsonValueKind.True;
+                if (update && PendingUpdateVersion?.Invoke() is not null)
+                {
+                    client.AfterReply = () => ApplyUpdateRequested?.Invoke();
+                    return new JsonObject { ["ok"] = true, ["updating"] = true };
+                }
                 ShowWindowRequested?.Invoke();
-                return new JsonObject { ["ok"] = true };
+                return new JsonObject { ["ok"] = true, ["updating"] = false };
+            }
             case "shutdown":
                 client.AfterReply = () => ShutdownRequested?.Invoke();
                 return new JsonObject { ["ok"] = true };

@@ -325,20 +325,6 @@
                                     </Grid>
                                 </StackPanel>
                             </DockPanel>
-                            <DockPanel>
-                                <Border DockPanel.Dock="Left" Style="{StaticResource StepBadge}"><TextBlock Style="{StaticResource StepNumber}" Text="3"/></Border>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource Label}" Foreground="{StaticResource TextPrimary}" Tag="step3" Margin="0,0,0,7"/>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="260"/>
-                                        </Grid.ColumnDefinitions>
-                                        <ComboBox x:Name="DiscordSourceBox" DisplayMemberPath="FriendlyName"
-                                                  DropDownOpened="DeviceBox_DropDownOpened" SelectionChanged="DiscordSourceBox_SelectionChanged"/>
-                                    </Grid>
-                                </StackPanel>
-                            </DockPanel>
                         </StackPanel>
                     </Expander>
 
