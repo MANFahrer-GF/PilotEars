@@ -4,6 +4,15 @@ public static class Presets
 {
     public static readonly string[] BuiltinNames = { "VATSIM", "Live", "Aggressive", "Minimal" };
 
+    // Target loudness range. Above about -12 dB the limiter takes the extra level
+    // right back off (speech peaks sit ~10 dB over the RMS): -12 -> -6 was only
+    // 1-2 dB louder, at a -3 dB ceiling under 1 dB. Thomas 13.12.2026: every step
+    // on the slider must be audible. Louder than that = the headset's Windows volume.
+    public const float MinTargetDb = -30f;
+    public const float MaxTargetDb = -12f;
+    /// <summary>API 1 accepted up to -6 before 2.0.7: still accepted, stored as <see cref="MaxTargetDb"/>.</summary>
+    public const float AcceptedMaxTargetDb = -6f;
+
     /// <param name="Latency">NaN = leave the latency as it is.</param>
     public readonly record struct Mode(float Target, float Ceiling, float Release, float Lookahead, float Latency);
 
@@ -38,6 +47,21 @@ public static class Presets
             s.LatencyMs = (int)m.Latency;
         }
         return true;
+    }
+
+    /// <summary>
+    /// Settings from before 2.0.7, or a client still sending up to -6, may hold a target
+    /// above <see cref="MaxTargetDb"/> (sounded the same as the top); it and every saved
+    /// preset move to the top. Used on load and on every config change.
+    /// Returns true when something changed and needs saving.
+    /// </summary>
+    internal static bool ClampTarget(Settings s)
+    {
+        bool changed = false;
+        if (s.NormalizerTargetDb > MaxTargetDb) { s.NormalizerTargetDb = MaxTargetDb; changed = true; }
+        foreach (var p in s.CustomPresets)
+            if (p.TargetDb > MaxTargetDb) { p.TargetDb = MaxTargetDb; changed = true; }
+        return changed;
     }
 
     internal static bool Matches(Settings s, Mode m) =>

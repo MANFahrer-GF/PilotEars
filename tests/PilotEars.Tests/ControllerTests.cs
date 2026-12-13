@@ -166,6 +166,50 @@ public class ControllerTests : IDisposable
     }
 
     [Fact]
+    public void Target_above_minus_12_is_stored_as_minus_12_and_old_clients_keep_working()
+    {
+        // Above -12 dB the limiter took the extra level right back (Thomas 13.12.2026).
+        // API 1 accepted up to -6: still accepted, stored as -12, the reply says so.
+        using var ctl = Create();
+        Assert.Equal(-12f, ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -6 }).NormalizerTargetDb);
+        Assert.Equal(-12f, ctl.Config.NormalizerTargetDb);
+        ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -20 });
+        Assert.Equal(-12f, ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -11 }).NormalizerTargetDb);
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -5 })));
+        ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -12 });
+        Assert.Equal(-12f, ctl.Config.NormalizerTargetDb);
+        ctl.SetConfig(new JsonObject { ["normalizerTargetDb"] = -30 });
+        Assert.Equal(-30f, ctl.Config.NormalizerTargetDb);
+        var preset = new JsonArray(new JsonObject { ["name"] = "Laut", ["targetDb"] = -8, ["ceilingDb"] = -1, ["releaseMs"] = 50, ["lookaheadMs"] = 5, ["pan"] = 0 });
+        Assert.Equal(-12f, ctl.SetConfig(new JsonObject { ["customPresets"] = preset }).CustomPresets.Single().TargetDb);
+        // the stored preset is resent unchanged (AeroACARS deletes another one): no error
+        var zwei = new JsonArray(new JsonObject { ["name"] = "Laut", ["targetDb"] = -12, ["ceilingDb"] = -1, ["releaseMs"] = 50, ["lookaheadMs"] = 5, ["pan"] = 0 });
+        Assert.Single(ctl.SetConfig(new JsonObject { ["customPresets"] = zwei }).CustomPresets);
+        var zuLaut = new JsonArray(new JsonObject { ["name"] = "Zu laut", ["targetDb"] = -5, ["ceilingDb"] = -1, ["releaseMs"] = 50, ["lookaheadMs"] = 5, ["pan"] = 0 });
+        Assert.Equal(ErrorCodes.InvalidValue, Code(() => ctl.SetConfig(new JsonObject { ["customPresets"] = zuLaut })));
+    }
+
+    [Fact]
+    public void Old_target_above_minus_12_moves_to_the_top_on_load_with_its_presets()
+    {
+        var old = new Settings
+        {
+            DuckEnabled = false, VatsimDelayMigrated = true, NormalizerTargetDb = -6,
+            CustomPresets = { new PresetData { Name = "Laut", TargetDb = -8, CeilingDb = -1, ReleaseMs = 50, LookaheadMs = 5 },
+                              new PresetData { Name = "Leise", TargetDb = -24, CeilingDb = -1, ReleaseMs = 50, LookaheadMs = 5 } },
+        };
+        using var ctl = Create(old);
+        Assert.Equal(-12f, ctl.Config.NormalizerTargetDb);
+        Assert.Equal(new[] { -12f, -24f }, ctl.Config.CustomPresets.Select(p => p.TargetDb));
+        var onDisk = Settings.Load(SettingsPath);   // saved right at load
+        Assert.Equal(-12f, onDisk.NormalizerTargetDb);
+        Assert.Equal(-12f, onDisk.CustomPresets[0].TargetDb);
+        // the moved preset can still be applied and saved alongside others
+        ctl.ApplyPreset("Laut", custom: true);
+        Assert.Equal(-12f, ctl.Config.NormalizerTargetDb);
+    }
+
+    [Fact]
     public void Old_values_picked_again_after_the_migration_stay()
     {
         var chosen = new Settings { DuckEnabled = false, NormalizerTargetDb = -18, LimiterCeilingDb = -3, LimiterReleaseMs = 200, LimiterLookaheadMs = 150, LatencyMs = 170, VatsimDelayMigrated = true };

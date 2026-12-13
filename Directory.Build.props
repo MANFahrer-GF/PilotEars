@@ -1,6 +1,6 @@
 <Project>
   <!-- One version for the app, Core, tests and tools. Velopack packs with the same number. -->
   <PropertyGroup>
-    <Version>2.0.6</Version>
+    <Version>2.0.7</Version>
   </PropertyGroup>
 </Project>

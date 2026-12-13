@@ -54,7 +54,7 @@ public static class ConfigRules
     internal static void Validate(Settings old, Settings next, Func<string, bool> deviceExists)
     {
         Range("latencyMs", old.LatencyMs, next.LatencyMs, 10, 200);
-        Range("normalizerTargetDb", old.NormalizerTargetDb, next.NormalizerTargetDb, -30, -6);
+        Range("normalizerTargetDb", old.NormalizerTargetDb, next.NormalizerTargetDb, Presets.MinTargetDb, Presets.AcceptedMaxTargetDb);
         Range("limiterCeilingDb", old.LimiterCeilingDb, next.LimiterCeilingDb, -24, 0);
         Range("limiterReleaseMs", old.LimiterReleaseMs, next.LimiterReleaseMs, 5, 500);
         Range("limiterLookaheadMs", old.LimiterLookaheadMs, next.LimiterLookaheadMs, 0, 200);
@@ -98,7 +98,7 @@ public static class ConfigRules
             {
                 if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 40)
                     throw Invalid("customPresets", "every preset needs a name (1–40 characters)");
-                Range("customPresets.targetDb", double.NaN, p.TargetDb, -30, -6);
+                Range("customPresets.targetDb", double.NaN, p.TargetDb, Presets.MinTargetDb, Presets.AcceptedMaxTargetDb);
                 Range("customPresets.ceilingDb", double.NaN, p.CeilingDb, -24, 0);
                 Range("customPresets.releaseMs", double.NaN, p.ReleaseMs, 5, 500);
                 Range("customPresets.lookaheadMs", double.NaN, p.LookaheadMs, 0, 200);

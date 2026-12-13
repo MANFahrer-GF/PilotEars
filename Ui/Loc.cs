@@ -72,7 +72,7 @@ public static class Loc
 
         ["soundTitle"]     = "Sound",
         ["target"]         = "Target loudness",
-        ["target.tip"]     = "How loud every pilot should end up. Quiet pilots are raised, loud ones lowered.",
+        ["target.tip"]     = "How loud every pilot should end up. Quiet pilots are raised, loud ones lowered. Louder than -12 dB would only be clipped: then turn up your headset in Windows.",
         ["quieter"]        = "quieter",
         ["louder"]         = "louder",
         ["pan"]            = "Direction",
@@ -217,7 +217,7 @@ public static class Loc
 
         ["soundTitle"]     = "Klang",
         ["target"]         = "Ziel-Lautstärke",
-        ["target.tip"]     = "Wie laut jeder Pilot am Ende sein soll. Leise werden angehoben, laute abgesenkt.",
+        ["target.tip"]     = "Wie laut jeder Pilot am Ende sein soll. Leise werden angehoben, laute abgesenkt. Lauter als −12 dB würde nur abgeschnitten: dann den Kopfhörer in Windows lauter stellen.",
         ["quieter"]        = "leiser",
         ["louder"]         = "lauter",
         ["pan"]            = "Richtung",

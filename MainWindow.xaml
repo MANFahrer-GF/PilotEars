@@ -207,7 +207,7 @@
                                     <TextBlock x:Name="TargetLabel" DockPanel.Dock="Right" Style="{StaticResource Value}"/>
                                     <TextBlock Style="{StaticResource Label}" Tag="target"/>
                                 </DockPanel>
-                                <Slider x:Name="TargetSlider" Minimum="-30" Maximum="-6" Value="-18" SmallChange="1" LargeChange="2"
+                                <Slider x:Name="TargetSlider" Minimum="-30" Maximum="-12" Value="-18" SmallChange="1" LargeChange="2"
                                         ValueChanged="TargetSlider_ValueChanged" Tag="target"/>
                                 <DockPanel Margin="0,0,0,14">
                                     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Tag="louder"/>

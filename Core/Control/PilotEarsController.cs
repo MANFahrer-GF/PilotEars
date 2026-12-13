@@ -86,6 +86,7 @@ public sealed class PilotEarsController : IDisposable
         _cfg.CustomPresets.RemoveAll(p => p is null);
         _cfg.ExtraClientPrograms = VatsimClients.Clean(_cfg.ExtraClientPrograms);   // a hand-edited file may hold anything
         bool migrated = Presets.MigrateOldVatsim(_cfg);
+        migrated |= Presets.ClampTarget(_cfg);
         _vpilotProbe = vpilotProbe ?? (() => DetectVPilot(_cfg.ExtraClientPrograms));
         // Ducker triggers off the smoothed envelope (stable across syllable gaps),
         // not the raw peak (would flutter and pump on speech).
@@ -300,6 +301,7 @@ public sealed class PilotEarsController : IDisposable
         {
             var next = ConfigRules.Merge(old, rest);
             if (next.PttBinding != old.PttBinding) next.PttDeviceName = null;   // the stored name belonged to the old key
+            Presets.ClampTarget(next);   // -11…-6 still accepted (API 1), stored as -12; the reply shows it
             return next;
         }, source, saveNow: true);
         if (capture) StartPttCapture(source);
